@@ -48,8 +48,9 @@ final class CoreProvider extends BaseServiceProvider
             $channelConfig = function_exists('config')
                 ? (array) config($this->context, 'logging.channels.framework', [])
                 : [];
-            $path = is_string($channelConfig['path'] ?? null)
-                ? $channelConfig['path']
+            $path = is_string($channelConfig['path'] ?? null) && $channelConfig['path'] !== ''
+                // Relative paths resolve from the project root, not the working directory (public/).
+                ? \Glueful\Logging\LogPath::resolve($channelConfig['path'], base_path($this->context))
                 : (function_exists('base_path')
                     ? base_path($this->context, 'storage/logs/framework-' . date('Y-m-d') . '.log')
                     : 'php://stdout');
