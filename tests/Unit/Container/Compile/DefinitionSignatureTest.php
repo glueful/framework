@@ -87,4 +87,74 @@ final class DefinitionSignatureTest extends TestCase
 
         self::assertSame(DefinitionSignature::of($a), DefinitionSignature::of($b));
     }
+
+    /**
+     * The compiled container bakes constructor arguments in, so an autowired class that gains a
+     * dependency must produce a new artifact even though its definition is unchanged. Before
+     * this, a deploy that only added a constructor argument kept the old build, which then called
+     * the constructor with one argument too few on every request.
+     */
+    public function testEditingAnAutowiredClassFileChangesTheSignature(): void
+    {
+        [$class, $file, $loader] = $this->classOnDisk();
+        try {
+            $defs = ['svc' => new AutowireDefinition('svc', $class)];
+            touch($file, 1_700_000_000);
+            clearstatcache(true, $file);
+            $before = DefinitionSignature::of($defs);
+
+            self::assertSame($before, DefinitionSignature::of($defs), 'unchanged file, same signature');
+
+            touch($file, 1_700_000_100);
+            clearstatcache(true, $file);
+            self::assertNotSame($before, DefinitionSignature::of($defs));
+        } finally {
+            $loader->unregister();
+            @unlink($file);
+            @rmdir(dirname($file));
+        }
+    }
+
+    public function testTheSignatureDoesNotLoadAutowiredClasses(): void
+    {
+        [$class, $file, $loader] = $this->classOnDisk();
+        try {
+            DefinitionSignature::of(['svc' => new AutowireDefinition('svc', $class)]);
+
+            self::assertFalse(class_exists($class, false), 'computing the signature must not autoload');
+        } finally {
+            $loader->unregister();
+            @unlink($file);
+            @rmdir(dirname($file));
+        }
+    }
+
+    public function testAClassWithNoFileStillSigns(): void
+    {
+        $defs = ['svc' => new AutowireDefinition('svc', 'Glueful\\Tests\\Missing\\NoSuchClass')];
+
+        self::assertSame(DefinitionSignature::of($defs), DefinitionSignature::of($defs));
+    }
+
+    /**
+     * A uniquely named class written to a temp file and mapped by its own Composer loader, so the
+     * signature finds it the way it finds application classes.
+     *
+     * @return array{0: string, 1: string, 2: \Composer\Autoload\ClassLoader}
+     */
+    private function classOnDisk(): array
+    {
+        $short = 'SignatureProbe' . bin2hex(random_bytes(6));
+        $class = 'Glueful\\Tests\\Probe\\' . $short;
+        $dir = sys_get_temp_dir() . '/glueful-signature-' . $short;
+        @mkdir($dir, 0700, true);
+        $file = $dir . '/' . $short . '.php';
+        file_put_contents($file, "<?php\nnamespace Glueful\\Tests\\Probe;\nfinal class {$short} {}\n");
+
+        $loader = new \Composer\Autoload\ClassLoader($dir);
+        $loader->addClassMap([$class => $file]);
+        $loader->register(true);
+
+        return [$class, $file, $loader];
+    }
 }
