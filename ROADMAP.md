@@ -21,6 +21,14 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.93.2 — Altais (Released 2026-12-01)
+- **Constructor changes recompile the container** — an autowired service was signed by its class
+  name alone, so a deploy that only added a constructor argument kept the old compiled container,
+  which called that constructor with too few arguments; the signature now includes each autowired
+  class file's modification time, found through Composer's class map without loading the class.
+- Notes: patch; one stat per autowired service per boot. A constructor inherited from a parent
+  class in another file is not covered; clearing `storage/cache/container` on deploy covers it.
+
 ### 1.93.1 — Altais (Released 2026-11-25)
 - **Database-queue jobs run at most `maxAttempts` times** — the queue counted a delivery's attempt
   after handing the worker the job, so every failing job ran once more than allowed; the job now

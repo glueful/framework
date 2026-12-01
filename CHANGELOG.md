@@ -6,6 +6,24 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.93.2] - 2026-12-01 — Altais
+
+A deploy that changes an autowired class's constructor gets a container that matches it.
+
+### Fixed
+- **A class that gains a constructor argument gets a newly compiled container.** The compiled
+  container is named by a signature of its definitions, and an autowired service was signed by its
+  class name alone. A deploy that only added a dependency to a constructor kept the old artifact,
+  which went on calling that constructor with the old arguments: every request that built the
+  service failed with a 500. An autowired service's signature now includes its class file's
+  modification time, found through Composer's class map without loading the class (one stat per
+  autowired service per boot).
+
+### Upgrade Notes
+- No configuration changes. The first request after a deploy that edits an autowired class
+  compiles a new container. A constructor inherited from a parent class in another file is not
+  covered; clearing `storage/cache/container` on deploy covers every case.
+
 ## [1.93.1] - 2026-11-25 — Altais
 
 A database-queue job runs no more often than its `maxAttempts` allows.
