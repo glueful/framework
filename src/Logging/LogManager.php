@@ -171,7 +171,7 @@ class LogManager implements LoggerInterface, LogManagerInterface
 
         if ($logToFile) {
             // Get log directory from config
-            $logDirectory = $this->getConfig('logging.paths.log_directory')
+            $logDirectory = $this->configuredLogDirectory()
                 ?? $this->getBasePath('storage/logs/');
 
             // Create logs directory if it doesn't exist
@@ -1023,7 +1023,7 @@ class LogManager implements LoggerInterface, LogManagerInterface
      */
     private function getLogFilename(string $channel, Level $level): string
     {
-        $baseDir = $this->getConfig('logging.paths.log_directory')
+        $baseDir = $this->configuredLogDirectory()
             ?? dirname(dirname(__FILE__)) . '/logs/';
 
         // Organize logs in subdirectories by channel for better organization
@@ -1454,6 +1454,20 @@ class LogManager implements LoggerInterface, LogManagerInterface
         }
 
         return config($this->context, $key, $default);
+    }
+
+    /**
+     * logging.paths.log_directory, a relative value resolved against the project root rather than
+     * the working directory (public/ under PHP-FPM). Null when it is not configured.
+     */
+    private function configuredLogDirectory(): ?string
+    {
+        $directory = $this->getConfig('logging.paths.log_directory');
+        if (!is_string($directory) || $directory === '') {
+            return null;
+        }
+
+        return LogPath::resolve($directory, $this->getBasePath());
     }
 
     private function getBasePath(string $suffix = ''): string

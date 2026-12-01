@@ -21,6 +21,14 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.93.4 — Altais (Released 2026-12-01)
+- **Logs stay out of the web root** — a relative `LOG_FILE_PATH` (the skeleton default,
+  `storage/logs`) resolved from the working directory, so under PHP-FPM web requests wrote their
+  logs to `public/storage/logs`, where they could be downloaded; log paths now resolve from the
+  project root.
+- Notes: patch; no configuration changes. Apps should move any logs already under
+  `public/storage/logs` and check their access logs.
+
 ### 1.93.3 — Altais (Released 2026-12-01)
 - **Mailer and HTTP client past known advisories** — `symfony/mailer` and `symfony/http-client` now
   require `^7.4.24`, closing six CVEs: `require_tls` bypass and STARTTLS reply injection in the
