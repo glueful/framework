@@ -6,6 +6,25 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.93.3] - 2026-12-01 — Altais
+
+The mailer and HTTP client can no longer be installed at versions with known advisories.
+
+### Security
+- **The mailer and HTTP client require versions without known advisories.** `symfony/mailer` and
+  `symfony/http-client` now require `^7.4.24` instead of `^7.4`, so an app updating the framework
+  cannot keep a release affected by these advisories: `require_tls` bypassed, or a reply injected
+  after STARTTLS, by a man in the middle (CVE-2026-133751, CVE-2026-133755); credentials shared or
+  sent to other origins, and certificate pinning ignored, by `CachingHttpClient` and
+  `NoPrivateNetworkHttpClient` (CVE-2026-133750, CVE-2026-133757, CVE-2026-133758); and a request's
+  proxy header choosing the proxy for outgoing requests in HTTP workers running under the CLI SAPI
+  (CVE-2026-134792).
+
+### Upgrade Notes
+- No configuration changes. An app whose lock holds `symfony/mailer` or `symfony/http-client` older
+  than 7.4.24 updates with `composer update glueful/framework -W`, so Composer may move them too;
+  without `-W` it keeps them and cannot resolve the update.
+
 ## [1.93.2] - 2026-12-01 — Altais
 
 A deploy that changes an autowired class's constructor gets a container that matches it.

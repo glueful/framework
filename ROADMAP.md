@@ -21,6 +21,14 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.93.3 — Altais (Released 2026-12-01)
+- **Mailer and HTTP client past known advisories** — `symfony/mailer` and `symfony/http-client` now
+  require `^7.4.24`, closing six CVEs: `require_tls` bypass and STARTTLS reply injection in the
+  mailer; credential leaks, ignored certificate pinning and proxy selection from request headers
+  in the HTTP client.
+- Notes: patch; no code or configuration changes. Apps update with
+  `composer update glueful/framework -W` so the two Symfony packages can move too.
+
 ### 1.93.2 — Altais (Released 2026-12-01)
 - **Constructor changes recompile the container** — an autowired service was signed by its class
   name alone, so a deploy that only added a constructor argument kept the old compiled container,
