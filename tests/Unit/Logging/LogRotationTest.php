@@ -143,12 +143,15 @@ final class LogRotationTest extends TestCase
 
     private function restoreAppEnv(): void
     {
-        foreach (['env' => '_ENV', 'server' => '_SERVER'] as $key => $global) {
-            if ($this->appEnv[$key] === null) {
-                unset($GLOBALS[$global]['APP_ENV']);
-            } else {
-                $GLOBALS[$global]['APP_ENV'] = $this->appEnv[$key];
-            }
+        if ($this->appEnv['env'] === null) {
+            unset($_ENV['APP_ENV']);
+        } else {
+            $_ENV['APP_ENV'] = $this->appEnv['env'];
+        }
+        if ($this->appEnv['server'] === null) {
+            unset($_SERVER['APP_ENV']);
+        } else {
+            $_SERVER['APP_ENV'] = $this->appEnv['server'];
         }
         putenv($this->appEnv['getenv'] === false ? 'APP_ENV' : 'APP_ENV=' . $this->appEnv['getenv']);
     }
