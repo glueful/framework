@@ -16,6 +16,9 @@ class DevelopmentQueryMonitor
 {
     private static ?ApplicationContext $context = null;
 
+    /** Whether old queries-*.log files were pruned in this process. */
+    private static bool $queryLogsPruned = false;
+
     public static function setContext(?ApplicationContext $context): void
     {
         self::$context = $context;
@@ -417,6 +420,7 @@ class DevelopmentQueryMonitor
             return; // A dev diagnostic must never break the command or request it observes.
         }
         $logPath = $logDir . '/queries-' . date('Y-m-d') . '.log';
+        self::pruneQueryLogs($logDir, $logPath);
 
         $logLine = sprintf(
             "[%s] %.3fs - %s %s\n",
@@ -427,6 +431,33 @@ class DevelopmentQueryMonitor
         );
 
         @file_put_contents($logPath, $logLine, FILE_APPEND | LOCK_EX);
+    }
+
+    /**
+     * Once per process, when today's file is new, delete queries-*.log files older than
+     * logging.rotation.days (0 keeps them all), matching the other log files.
+     */
+    private static function pruneQueryLogs(string $logDir, string $todaysPath): void
+    {
+        if (self::$queryLogsPruned || is_file($todaysPath)) {
+            return;
+        }
+        self::$queryLogsPruned = true;
+
+        $days = \Glueful\Logging\LogRotation::of(
+            null,
+            self::$context !== null ? config(self::$context, 'logging.rotation.days') : null
+        )->days;
+        if ($days === 0) {
+            return;
+        }
+
+        $cutoff = (new \DateTimeImmutable("-{$days} days"))->format('Y-m-d');
+        foreach (glob($logDir . '/queries-*.log') ?: [] as $file) {
+            if (preg_match('/queries-(\d{4}-\d{2}-\d{2})\.log$/', $file, $m) === 1 && $m[1] < $cutoff) {
+                @unlink($file);
+            }
+        }
     }
 
     /**

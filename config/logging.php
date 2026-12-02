@@ -175,9 +175,10 @@ return [
     ],
 
     'rotation' => [
+        // Newest daily files kept (0 keeps all). Applies to every log file, framework.log included.
         'days' => env('LOG_ROTATION_DAYS', 30),
-        'strategy' => env('LOG_ROTATION_STRATEGY', 'daily'), // daily, weekly, monthly, size
-        'max_size' => env('LOG_MAX_SIZE', '100M'), // For size-based rotation
+        // 'daily' (app-2026-12-01.log) or 'monthly' (app-2026-12.log)
+        'strategy' => env('LOG_ROTATION_STRATEGY', 'daily'),
     ],
 
     /*
@@ -205,6 +206,8 @@ return [
 
     // Channels configuration
     'channels' => [
+        // Where the injected LoggerInterface writes (exceptions included). 'daily' writes
+        // framework-YYYY-MM-DD.log and keeps 'days' files; 'single' keeps one framework.log.
         'framework' => [
             'driver' => 'daily',
             'path' => $logDirectory . 'framework.log',
