@@ -8,6 +8,9 @@ use Psr\Log\LoggerInterface;
 
 class BootProfiler
 {
+    /** A boot at least this long is logged as a warning. */
+    public const SLOW_BOOT_SECONDS = 1.0;
+
     /** @var array<string, array<string, mixed>> */
     private array $timings = [];
     /** @var array<string, array<string, float>> */
@@ -157,23 +160,16 @@ class BootProfiler
             }
         }
 
-        // Log with different levels based on performance
-        if ($total < 0.015) { // Under 15ms
-            $level = 'debug';
-        } elseif ($total < 0.1) { // Under 100ms
-            $level = 'info';
-        } else { // Over 100ms
-            $level = 'warning';
-        }
+        $level = self::levelFor($total);
 
         // Try to log through the framework logger if available
         try {
             if ($this->logger instanceof LoggerInterface) {
-                match ($level) {
-                    'debug' => $this->logger->debug('Framework boot completed', $summary),
-                    'info' => $this->logger->info('Framework boot completed', $summary),
-                    'warning' => $this->logger->warning('Framework boot completed', $summary),
-                };
+                if ($level === 'warning') {
+                    $this->logger->warning('Slow framework boot', $summary);
+                } else {
+                    $this->logger->debug('Framework boot completed', $summary);
+                }
                 return;
             }
         } catch (\Throwable) {
@@ -182,6 +178,16 @@ class BootProfiler
 
         // Fallback to error_log if framework logging fails or not available
         error_log("Framework boot: " . json_encode($summary));
+    }
+
+    /**
+     * The level a boot of $seconds is logged at. A cold PHP-FPM boot routinely takes a few hundred
+     * milliseconds, so an ordinary boot is debug; only a boot past SLOW_BOOT_SECONDS is a warning.
+     * (Before 1.94.1 anything over 100ms was a warning, which put one on every cold request.)
+     */
+    public static function levelFor(float $seconds): string
+    {
+        return $seconds >= self::SLOW_BOOT_SECONDS ? 'warning' : 'debug';
     }
 
     private function recordPhase(string $phase, float $start, float $end, ?\Throwable $exception = null): void

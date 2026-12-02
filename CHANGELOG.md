@@ -6,6 +6,23 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.94.1] - 2026-12-02 — Aludra
+
+A production framework log no longer carries a warning or an info line on every request.
+
+### Fixed
+- **A normal boot no longer logs a warning.** The boot profiler logged "Framework boot completed"
+  at WARNING for any boot over 100ms, and a cold PHP-FPM boot routinely takes 150 to 500ms, so a
+  production framework log carried a warning on most requests. An ordinary boot is now DEBUG;
+  only a boot of one second or more is a WARNING, logged as "Slow framework boot"
+  (`BootProfiler::SLOW_BOOT_SECONDS`).
+- **Services-only providers no longer warn on every boot.** The skeleton's `AppServiceProvider`
+  has only a static `services()` map, which the container loads. The extension manager also saw
+  it in `serviceproviders.enabled` and logged "Provider is not a ServiceProvider" at WARNING on
+  every boot. A class with `services()` is now skipped quietly (DEBUG); a class with neither is
+  still a warning.
+- **"DI container initialized" is DEBUG.** It was INFO and written on every request.
+
 ## [1.94.0] - 2026-12-01 — Aludra
 
 Every log file rotates, `framework.log` included, errors reach `error.log`, and the rotation

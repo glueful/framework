@@ -641,7 +641,8 @@ class Framework
     }
 
     /**
-     * Log container compilation status
+     * Log container compilation status. Debug, not info: it is written on every request, and at
+     * info it was a quarter of a production framework log (before 1.94.1).
      */
     private function logContainerStatus(): void
     {
@@ -652,7 +653,7 @@ class Framework
                 'env' => $this->environment,
                 'compiled' => ($this->environment === 'production') && !(bool) env('APP_DEBUG', false),
             ];
-            $logger->info('DI container initialized', ['container' => $info]);
+            $logger->debug('DI container initialized', ['container' => $info]);
         } catch (\Throwable) {
             // Best-effort logging only
         }

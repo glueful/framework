@@ -260,6 +260,14 @@ final class ExtensionManager
             return;
         }
 
+        // A services-only provider (a class with just a static services() map, like the skeleton's
+        // AppServiceProvider) is legitimate: ContainerFactory loads its services(). It has no
+        // register/boot lifecycle, so there is nothing for this manager to hold.
+        if (!is_subclass_of($providerClass, ServiceProvider::class) && method_exists($providerClass, 'services')) {
+            $this->log('Services-only provider, loaded by the container', ['provider' => $providerClass], 'debug');
+            return;
+        }
+
         // Verify provider is actually a ServiceProvider subclass
         if (!is_subclass_of($providerClass, ServiceProvider::class)) {
             $this->log('Provider is not a ServiceProvider', ['provider' => $providerClass]);

@@ -225,6 +225,49 @@ class ExtensionManagerTest extends TestCase
         $method->invoke($manager);
     }
 
+    /** The skeleton's AppServiceProvider has only static services(): no warning on every boot. */
+    public function testAServicesOnlyProviderIsSkippedWithoutAWarning(): void
+    {
+        $logger = new class extends \Psr\Log\AbstractLogger {
+            /** @var list<array{string, string}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [(string) $level, (string) $message];
+            }
+        };
+        $container = new class ($logger) implements ContainerInterface {
+            public function __construct(private LoggerInterface $logger)
+            {
+            }
+
+            public function get(string $id): mixed
+            {
+                return $this->logger;
+            }
+
+            public function has(string $id): bool
+            {
+                return $id === LoggerInterface::class;
+            }
+        };
+        $manager = new ExtensionManager($container);
+        $add = new \ReflectionMethod($manager, 'addProvider');
+
+        $add->invoke($manager, ServicesOnlyProviderFixture::class);
+        $add->invoke($manager, NotAProviderFixture::class);
+
+        self::assertSame([], (new \ReflectionProperty($manager, 'providers'))->getValue($manager));
+        self::assertSame(
+            [
+                ['debug', '[Extensions] Services-only provider, loaded by the container'],
+                ['warning', '[Extensions] Provider is not a ServiceProvider'],
+            ],
+            $logger->records
+        );
+    }
+
     private function setManagerProviders(ExtensionManager $manager, array $providers): void
     {
         $reflection = new \ReflectionClass($manager);
@@ -254,4 +297,17 @@ class ExtensionManagerTest extends TestCase
             }
         };
     }
+}
+
+final class ServicesOnlyProviderFixture
+{
+    /** @return array<string, array<string, mixed>> */
+    public static function services(): array
+    {
+        return [];
+    }
+}
+
+final class NotAProviderFixture
+{
 }

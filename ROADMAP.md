@@ -21,6 +21,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.94.1 — Aludra (Released 2026-12-02)
+- **Quieter production logs** — an ordinary boot is no longer a WARNING (only a boot of one second
+  or more is, as "Slow framework boot"), a services-only `AppServiceProvider` no longer warns
+  "Provider is not a ServiceProvider" on every boot, and "DI container initialized" is DEBUG.
+- Notes: patch; no configuration changes. Log monitors keyed on "Framework boot completed" at
+  WARNING should watch "Slow framework boot" instead.
+
 ### 1.94.0 — Aludra (Released 2026-12-01)
 - **Every log file rotates** — the framework channel (`framework.log`, where exceptions go) wrote
   one ever-growing file; it now writes dated files pruned after `LOG_ROTATION_DAYS`.
