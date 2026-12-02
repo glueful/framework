@@ -106,6 +106,34 @@ final class BootProfilerTest extends TestCase
         self::assertSame('/var/tmp/custom-boot.log', BootProfiler::dumpPathFromEnv('/var/tmp/custom-boot.log'));
     }
 
+    /** A normal cold boot (a few hundred ms under PHP-FPM) is not a warning; only a slow one is. */
+    public function testOnlyASlowBootIsAWarning(): void
+    {
+        self::assertSame('debug', BootProfiler::levelFor(0.01));
+        self::assertSame('debug', BootProfiler::levelFor(0.45));
+        self::assertSame('warning', BootProfiler::levelFor(BootProfiler::SLOW_BOOT_SECONDS));
+        self::assertSame('warning', BootProfiler::levelFor(2.5));
+    }
+
+    public function testAnOrdinaryBootIsLoggedAtDebug(): void
+    {
+        $logger = new class extends \Psr\Log\AbstractLogger {
+            /** @var list<array{string, string}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [(string) $level, (string) $message];
+            }
+        };
+        $profiler = new BootProfiler();
+        $profiler->setLogger($logger);
+        $profiler->time('environment', static fn(): int => 1);
+        $profiler->logSummary();
+
+        self::assertSame([['debug', 'Framework boot completed']], $logger->records);
+    }
+
     private function profilerWithOnePhase(): BootProfiler
     {
         $profiler = new BootProfiler();
