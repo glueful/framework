@@ -21,6 +21,16 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.94.0 — Aludra (Released 2026-12-01)
+- **Every log file rotates** — the framework channel (`framework.log`, where exceptions go) wrote
+  one ever-growing file; it now writes dated files pruned after `LOG_ROTATION_DAYS`.
+  `logging.rotation.strategy` is read (`daily` or `monthly`), and the never-implemented `weekly`
+  and `size` strategies and `max_size` are removed. Application errors reach `error.log`, which
+  was never written because `app.log` stopped them.
+- Notes: minor; moderate risk. Log file names and contents change by default: the existing
+  `framework.log` stops growing and is left in place, and app errors move from `app-*.log` to
+  `error-*.log`. Removes the unimplemented `weekly`/`size` strategies and `max_size`.
+
 ### 1.93.4 — Altais (Released 2026-12-01)
 - **Logs stay out of the web root** — a relative `LOG_FILE_PATH` (the skeleton default,
   `storage/logs`) resolved from the working directory, so under PHP-FPM web requests wrote their

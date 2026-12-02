@@ -7,6 +7,8 @@ namespace Glueful\Logging;
 use Glueful\Bootstrap\ApplicationContext;
 use Monolog\Logger;
 use Monolog\Handler\RotatingFileHandler;
+use Monolog\Handler\FilterHandler;
+use Monolog\Handler\HandlerInterface;
 use Monolog\Formatter\LineFormatter;
 use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\FormattableHandlerInterface;
@@ -79,7 +81,7 @@ class LogManager implements LoggerInterface, LogManagerInterface
     /** @var array<string, array<string, mixed>> Active timers for performance tracking */
     private array $timers = [];
 
-    /** @var int Maximum number of daily log files to keep */
+    /** @var int Days of log files to keep (logging.rotation.days); 0 keeps every file */
     private int $maxFiles = 30;
 
     /** @var Level Minimum logging level */
@@ -103,8 +105,22 @@ class LogManager implements LoggerInterface, LogManagerInterface
     /** @var int Maximum batch size before auto-flush */
     private int $maxBatchSize = 50;
 
-    /** @var string Log rotation strategy: 'daily', 'weekly', 'monthly', 'size' */
-    private string $rotationStrategy = 'daily';
+    /** @var string Log rotation strategy: 'daily' or 'monthly' (see LogRotation) */
+    private string $rotationStrategy = LogRotation::DAILY;
+
+    /**
+     * File handlers, so configureRotation() can replace them: the rotating handler, the handler
+     * pushed to the logger (a FilterHandler around it when the level range has a top), and its range.
+     *
+     * @var list<array{
+     *     file: RotatingFileHandler,
+     *     pushed: HandlerInterface&FormattableHandlerInterface,
+     *     path: string,
+     *     level: Level,
+     *     max: Level|null
+     * }>
+     */
+    private array $fileHandlers = [];
 
     /** @var mixed Additional parameter for rotation strategy */
     private mixed $rotationParameter = null;
@@ -138,7 +154,7 @@ class LogManager implements LoggerInterface, LogManagerInterface
      *
      * Sets up Monolog with multiple rotating file handlers for different log levels.
      *
-     * @param int $maxFiles Maximum number of daily log files to keep (default: 30)
+     * @param int $maxFiles Days of log files to keep when logging.rotation.days is not set (default: 30)
      * @param string $defaultChannel Default logging channel name (default: 'app')
      * @throws \RuntimeException If log directory creation fails
      */
@@ -163,8 +179,13 @@ class LogManager implements LoggerInterface, LogManagerInterface
         }
         $logToFile = (bool) $this->getConfig('logging.application.log_to_file', true);
 
-        // Get max files setting from config
-        $this->maxFiles = (int) $this->getConfig('logging.rotation.days', 30);
+        // Rotation period and retention (logging.rotation.strategy / .days)
+        $rotation = LogRotation::of(
+            $this->getConfig('logging.rotation.strategy', LogRotation::DAILY),
+            $this->getConfig('logging.rotation.days', $maxFiles)
+        );
+        $this->rotationStrategy = $rotation->strategy;
+        $this->maxFiles = $rotation->days;
 
         // Create logger
         $this->logger = new Logger($defaultChannel);
@@ -190,25 +211,11 @@ class LogManager implements LoggerInterface, LogManagerInterface
                 "Y-m-d H:i:s"
             );
 
-            // Add rotating file handler for errors (ERROR, CRITICAL, ALERT, EMERGENCY)
-            $errorHandler = $this->createRotatingHandler(
-                $logDirectory . 'error.log',
-                Level::Error
-            );
-
-            // Add rotating file handler for debug logs
-            $debugHandler = $this->createRotatingHandler(
-                $logDirectory . 'debug.log',
-                Level::Debug,
-                false // Don't bubble up to other handlers
-            );
-
-            // Add rotating file handler for other logs (INFO, WARNING, NOTICE)
-            $defaultHandler = $this->createRotatingHandler(
-                $logDirectory . 'app.log',
-                Level::Info,
-                false // Don't bubble up to other handlers
-            );
+            // One file per level range, so each record is written once. Until 1.94.0 app.log took
+            // INFO and above without bubbling, so errors stopped there and error.log was never written.
+            $errorHandler = $this->createRotatingHandler($logDirectory . 'error.log', Level::Error);
+            $debugHandler = $this->createRotatingHandler($logDirectory . 'debug.log', Level::Debug, Level::Debug);
+            $defaultHandler = $this->createRotatingHandler($logDirectory . 'app.log', Level::Info, Level::Warning);
 
             // Set formatter for all handlers
             $errorHandler->setFormatter($formatter);
@@ -216,9 +223,9 @@ class LogManager implements LoggerInterface, LogManagerInterface
             $debugHandler->setFormatter($formatter);
 
             // Add handlers to logger
-            $this->logger->pushHandler($errorHandler);    // Errors go to error log
-            $this->logger->pushHandler($debugHandler);    // Debug logs go to debug log
-            $this->logger->pushHandler($defaultHandler);  // Other logs go to default log
+            $this->logger->pushHandler($errorHandler);    // ERROR and above
+            $this->logger->pushHandler($debugHandler);    // DEBUG
+            $this->logger->pushHandler($defaultHandler);  // INFO, NOTICE, WARNING
         }
 
         // Add database handler if configured
@@ -434,51 +441,35 @@ class LogManager implements LoggerInterface, LogManagerInterface
         return $this;
     }
 
-   /**
+    /**
      * Configure log rotation strategy
      *
-     * @param string $strategy 'daily', 'weekly', 'monthly', 'size'
-     * @param mixed $parameter For 'size': max file size in MB
+     * Rebuilds the file handlers, so the new period and the retention both apply at once.
+     *
+     * @param string $strategy 'daily' or 'monthly'; anything else rotates daily
+     * @param mixed $parameter Kept for getRotationParameter(); not used by rotation
      * @return self
      */
     public function configureRotation(string $strategy = 'daily', $parameter = null): self
     {
-        $this->rotationStrategy = $strategy;
+        $rotation = LogRotation::of($strategy, $this->maxFiles);
+        $this->rotationStrategy = $rotation->strategy;
         $this->rotationParameter = $parameter;
 
-        // For time-based rotation, use the existing setFilenameFormat method
-        foreach ($this->logger->getHandlers() as $handler) {
-            if ($handler instanceof RotatingFileHandler) {
-                // Map strategy to valid Monolog date formats
-                $dateFormat = match ($strategy) {
-                    'daily' => RotatingFileHandler::FILE_PER_DAY,     // 'Y-m-d'
-                    'monthly' => RotatingFileHandler::FILE_PER_MONTH,  // 'Y-m'
-                    'weekly' => 'Y-m-d', // Use daily format but set max files accordingly
-                    default => RotatingFileHandler::FILE_PER_DAY      // Default to daily
-                };
+        $handlers = $this->logger->getHandlers();
+        foreach ($this->fileHandlers as $i => $spec) {
+            $file = $rotation->handler($spec['path'], $spec['level']);
+            $file->setFormatter($spec['file']->getFormatter());
+            $pushed = $spec['max'] !== null ? new FilterHandler($file, $spec['level'], $spec['max']) : $file;
 
-                $handler->setFilenameFormat('{filename}-{date}', $dateFormat);
-
-                // For weekly rotation, we'll need to recreate the handler with maxFiles=7
-                // since RotatingFileHandler doesn't have a setMaxFiles method
-                if ($strategy === 'weekly') {
-                    $this->warning(
-                        'Weekly rotation strategy selected. ' .
-                        'Note: Requires restarting the application to apply maxFiles setting.',
-                        ['strategy' => $strategy]
-                    );
-                    // We can't modify maxFiles after instantiation, but we set the property for future reference
-                    $this->maxFiles = 7;
-                }
+            $position = array_search($spec['pushed'], $handlers, true);
+            if ($position !== false) {
+                $handlers[$position] = $pushed;
             }
+            $spec['pushed']->close();
+            $this->fileHandlers[$i] = ['file' => $file, 'pushed' => $pushed] + $spec;
         }
-
-        if ($strategy === 'size' && is_numeric($parameter)) {
-            $this->warning(
-                'Size-based log rotation not supported in this version of Monolog. Using daily rotation instead.',
-                ['requested_size' => $parameter . 'MB']
-            );
-        }
+        $this->logger->setHandlers($handlers);
 
         return $this;
     }
@@ -1015,37 +1006,6 @@ class LogManager implements LoggerInterface, LogManagerInterface
     }
 
     /**
-     * Get appropriate log filename based on channel and level
-     *
-     * @param string $channel Logger channel
-     * @param Level $level Log level
-     * @return string Log file path
-     */
-    private function getLogFilename(string $channel, Level $level): string
-    {
-        $baseDir = $this->configuredLogDirectory()
-            ?? dirname(dirname(__FILE__)) . '/logs/';
-
-        // Organize logs in subdirectories by channel for better organization
-        $channelDir = $baseDir . ($channel !== 'app' ? $channel . '/' : '');
-
-        // Create channel directory if needed
-        if (!is_dir($channelDir) && !mkdir($channelDir, 0755, true)) {
-            error_log("Failed to create log directory: $channelDir");
-            return $baseDir . 'fallback.log';
-        }
-
-        // Use appropriate filename based on level
-        if ($level->value >= Level::Error->value) {
-            return $channelDir . 'error.log';
-        } elseif ($level === Level::Debug) {
-            return $channelDir . 'debug.log';
-        } else {
-            return $channelDir . 'info.log';
-        }
-    }
-
-    /**
      * Format bytes to human-readable format
      *
      * @param int $bytes Number of bytes
@@ -1139,54 +1099,30 @@ class LogManager implements LoggerInterface, LogManagerInterface
     }
 
     /**
-     * Create a RotatingFileHandler with the current rotation settings
+     * Create a rotating file handler for the levels $level to $maxLevel (no upper bound when null),
+     * and remember it so configureRotation() can replace it.
      *
-     * Helper method to create handlers with consistent settings
-     *
-     * @param string $filename Log file path
-     * @param Level|int $level Minimum log level for this handler
-     * @param bool $bubble Whether to bubble logs up to higher handlers
-     * @return RotatingFileHandler The configured handler
-     */
-    /**
-     * Create a RotatingFileHandler with the current rotation settings
-     *
-     * @param string $filename Log file path
-     * @param Level|int $level Minimum log level for this handler
-     * @param bool $bubble Whether to bubble logs up to higher handlers
-     * @return RotatingFileHandler The configured handler
+     * @param string $filename Log file path (dated per period: app.log → app-2026-12-01.log)
+     * @param Level $level Lowest level written
+     * @param Level|null $maxLevel Highest level written
+     * @return HandlerInterface&FormattableHandlerInterface The handler to push
      */
     private function createRotatingHandler(
         string $filename,
-        $level = Level::Debug,
-        bool $bubble = true
-    ): RotatingFileHandler {
-        $dateFormat = match ($this->rotationStrategy) {
-            'monthly' => RotatingFileHandler::FILE_PER_MONTH,
-            // For weekly, we use daily format but set maxFiles=7
-            'weekly' => RotatingFileHandler::FILE_PER_DAY,
-            default => RotatingFileHandler::FILE_PER_DAY,
-        };
+        Level $level,
+        ?Level $maxLevel = null
+    ): HandlerInterface&FormattableHandlerInterface {
+        $file = LogRotation::of($this->rotationStrategy, $this->maxFiles)->handler($filename, $level);
+        $pushed = $maxLevel !== null ? new FilterHandler($file, $level, $maxLevel) : $file;
+        $this->fileHandlers[] = [
+            'file' => $file,
+            'pushed' => $pushed,
+            'path' => $filename,
+            'level' => $level,
+            'max' => $maxLevel,
+        ];
 
-        // For weekly rotation strategy, set maxFiles to 7
-        $maxFiles = $this->rotationStrategy === 'weekly' ? 7 : $this->maxFiles;
-
-        // Normalize a raw int level to the Level enum (unknown values → Debug)
-        if (is_int($level)) {
-            $level = Level::tryFrom($level) ?? Level::Debug;
-        }
-
-        $handler = new RotatingFileHandler(
-            $filename,
-            $maxFiles,
-            $level,
-            $bubble
-        );
-
-        // Set the filename format and date format
-        $handler->setFilenameFormat('{filename}-{date}', $dateFormat);
-
-        return $handler;
+        return $pushed;
     }
 
     /**

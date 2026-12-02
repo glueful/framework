@@ -44,7 +44,7 @@ final class CoreProvider extends BaseServiceProvider
             }
             $level = \Monolog\Logger::toMonologLevel($levelName);
 
-            // Write to file path if configured, else stdout
+            // Write to the configured file (rotated, see LogRotation), else stdout
             $channelConfig = function_exists('config')
                 ? (array) config($this->context, 'logging.channels.framework', [])
                 : [];
@@ -52,9 +52,21 @@ final class CoreProvider extends BaseServiceProvider
                 // Relative paths resolve from the project root, not the working directory (public/).
                 ? \Glueful\Logging\LogPath::resolve($channelConfig['path'], base_path($this->context))
                 : (function_exists('base_path')
-                    ? base_path($this->context, 'storage/logs/framework-' . date('Y-m-d') . '.log')
+                    ? base_path($this->context, 'storage/logs/framework.log')
                     : 'php://stdout');
-            $handler = new \Monolog\Handler\StreamHandler($path, $level);
+            // A stream (php://stderr) or driver 'single' is one file; otherwise dated files, pruned
+            // after the channel's 'days' (else logging.rotation.days).
+            $single = str_contains($path, '://') || ($channelConfig['driver'] ?? 'daily') === 'single';
+            if ($single) {
+                $handler = new \Monolog\Handler\StreamHandler($path, $level);
+            } else {
+                $rotation = \Glueful\Logging\LogRotation::of(
+                    function_exists('config') ? config($this->context, 'logging.rotation.strategy') : null,
+                    $channelConfig['days']
+                        ?? (function_exists('config') ? config($this->context, 'logging.rotation.days') : null)
+                );
+                $handler = $rotation->handler($path, $level);
+            }
             $logger->pushHandler($handler);
 
             // Attach StandardLogProcessor with env + version and robust user resolver

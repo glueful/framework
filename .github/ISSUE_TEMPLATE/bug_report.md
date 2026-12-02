@@ -43,6 +43,7 @@ assignees: ''
 
 ## Logs
 <!-- Check these log files and include relevant entries -->
+- [ ] `storage/logs/framework-*.log` (exceptions)
 - [ ] `storage/logs/app-*.log`
 - [ ] `storage/logs/debug-*.log`
 - [ ] `storage/logs/error-*.log`
