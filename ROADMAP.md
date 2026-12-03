@@ -21,6 +21,18 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.95.0 — Alya (Released 2026-12-03)
+- **Row locks in the query builder** — `lockForUpdate()` and `sharedLock()` on
+  `db($context)->table(...)` and `Model::query($context)` add `FOR UPDATE` / `FOR SHARE` on
+  PostgreSQL, `FOR UPDATE` / `LOCK IN SHARE MODE` on MySQL, and nothing on SQLite, after
+  `LIMIT`/`OFFSET`. `RowLock::clause()` gives hand-written SQL the same clause.
+- **Locked reads skip the query cache** — `FOR SHARE` and `LOCK IN SHARE MODE` reads were cacheable
+  and could come back without their lock.
+- **`paginate()` on a limited query** — a query with both a limit and an offset produced invalid
+  SQL; it now pages, keeps a lock clause last, and drops it from the count.
+- Notes: minor; low risk for callers. `QueryStateInterface`, `SelectBuilderInterface` and
+  `QueryBuilderInterface` gain methods, so only custom implementations of them need changes.
+
 ### 1.94.1 — Aludra (Released 2026-12-02)
 - **Quieter production logs** — an ordinary boot is no longer a WARNING (only a boot of one second
   or more is, as "Slow framework boot"), a services-only `AppServiceProvider` no longer warns

@@ -13,15 +13,15 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.94.1';
+    public const VERSION = '1.95.0';
 
 
     /** Release code name */
-    public const NAME = 'Aludra';
+    public const NAME = 'Alya';
 
 
     /** Release date */
-    public const RELEASE_DATE = '2026-12-02';
+    public const RELEASE_DATE = '2026-12-03';
 
     /** Minimum required PHP version */
     public const MIN_PHP_VERSION = '8.3.0';
