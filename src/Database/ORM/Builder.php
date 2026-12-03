@@ -1458,6 +1458,30 @@ class Builder
     }
 
     /**
+     * Lock the selected rows for update until the transaction ends
+     *
+     * @return static
+     */
+    public function lockForUpdate(): static
+    {
+        $this->query->lockForUpdate();
+
+        return $this;
+    }
+
+    /**
+     * Take a shared lock on the selected rows until the transaction ends
+     *
+     * @return static
+     */
+    public function sharedLock(): static
+    {
+        $this->query->sharedLock();
+
+        return $this;
+    }
+
+    /**
      * Set the limit and offset for a given page
      *
      * @param int $page

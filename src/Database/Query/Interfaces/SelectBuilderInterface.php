@@ -63,4 +63,9 @@ interface SelectBuilderInterface
      * Build complete SELECT clause with table
      */
     public function buildSelectClause(\Glueful\Database\Query\Interfaces\QueryStateInterface $state): string;
+
+    /**
+     * Build the row-lock clause for the state's lock mode on this driver ('' when none applies)
+     */
+    public function buildLockClause(\Glueful\Database\Query\Interfaces\QueryStateInterface $state): string;
 }

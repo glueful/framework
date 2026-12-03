@@ -135,6 +135,15 @@ class SelectBuilder implements SelectBuilderInterface
     }
 
     /**
+     * Build the row-lock clause: ` FOR UPDATE`, ` FOR SHARE` or ` LOCK IN SHARE MODE` by driver,
+     * or '' (no lock asked for, or SQLite, whose write transactions already lock the database)
+     */
+    public function buildLockClause(QueryStateInterface $state): string
+    {
+        return RowLock::clause($this->driver->getDriverName(), $state->getLock());
+    }
+
+    /**
      * Format a single column for the SELECT clause
      */
     protected function formatColumn(mixed $column): string

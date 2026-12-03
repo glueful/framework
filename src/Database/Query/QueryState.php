@@ -23,6 +23,8 @@ class QueryState implements QueryStateInterface
     protected array $joins = [];
     protected ?int $limit = null;
     protected ?int $offset = null;
+    /** @var 'update'|'share'|null one of RowLock::UPDATE, RowLock::SHARE, or null */
+    protected ?string $lock = null;
     /** @var array<string> */
     protected array $groupBy = [];
     /** @var array<array{column: string, direction: string}> */
@@ -179,6 +181,25 @@ class QueryState implements QueryStateInterface
     }
 
     /**
+     * Set the row lock the SELECT takes
+     */
+    public function setLock(?string $mode): void
+    {
+        if ($mode !== null && $mode !== RowLock::UPDATE && $mode !== RowLock::SHARE) {
+            throw new \InvalidArgumentException("Unknown row lock mode: {$mode}");
+        }
+        $this->lock = $mode;
+    }
+
+    /**
+     * Get the row lock mode
+     */
+    public function getLock(): ?string
+    {
+        return $this->lock;
+    }
+
+    /**
      * Set GROUP BY columns
      */
     public function setGroupBy(array $columns): void
@@ -221,6 +242,7 @@ class QueryState implements QueryStateInterface
         $this->joins = [];
         $this->limit = null;
         $this->offset = null;
+        $this->lock = null;
         $this->groupBy = [];
         $this->orderBy = [];
         $this->selectRawBindings = [];
@@ -238,6 +260,7 @@ class QueryState implements QueryStateInterface
         $clone->joins = $this->joins;
         $clone->limit = $this->limit;
         $clone->offset = $this->offset;
+        $clone->lock = $this->lock;
         $clone->groupBy = $this->groupBy;
         $clone->orderBy = $this->orderBy;
         $clone->selectRawBindings = $this->selectRawBindings;

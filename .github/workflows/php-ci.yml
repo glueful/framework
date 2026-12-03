@@ -109,6 +109,14 @@ jobs:
       - name: Run tests (composer run test)
         env:
           XDEBUG_MODE: off
+          # Server-lane tests (e.g. RowLockServerTest) run against the MySQL service above;
+          # without GLUEFUL_TEST_DB_DRIVER they skip.
+          GLUEFUL_TEST_DB_DRIVER: mysql
+          DB_MYSQL_HOST: 127.0.0.1
+          DB_MYSQL_PORT: 3306
+          DB_MYSQL_DATABASE: glueful_test
+          DB_MYSQL_USERNAME: root
+          DB_MYSQL_PASSWORD: password
         run: composer run test
 
   static:

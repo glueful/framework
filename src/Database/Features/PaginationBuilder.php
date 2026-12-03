@@ -6,6 +6,7 @@ namespace Glueful\Database\Features;
 
 use Glueful\Database\Features\Interfaces\PaginationBuilderInterface;
 use Glueful\Database\Execution\Interfaces\QueryExecutorInterface;
+use Glueful\Database\Query\RowLock;
 use Glueful\Database\QueryLogger;
 
 /**
@@ -136,13 +137,17 @@ class PaginationBuilder implements PaginationBuilderInterface
      */
     public function buildCountQuery(string $originalQuery): string
     {
+        // A count takes no row lock (PostgreSQL rejects FOR UPDATE alongside an aggregate),
+        // and a trailing lock clause would hide the LIMIT below from its end-anchored pattern.
+        [$originalQuery] = RowLock::split($originalQuery);
+
         // Remove ORDER BY and LIMIT as they don't affect count
         // Stops at LIMIT, OFFSET, FOR UPDATE, or end of query
         $orderByPattern = '/\sORDER\s+BY\s+.+?(?=\s*(?:LIMIT|OFFSET|FOR\s+UPDATE|$))/is';
         $cleanedQuery = preg_replace($orderByPattern, '', $originalQuery) ?? $originalQuery;
 
         // Handles: LIMIT 10, LIMIT ?, LIMIT 10 OFFSET 5, LIMIT 10, 20 (MySQL syntax), LIMIT ? OFFSET ?
-        $limitPattern = '/\sLIMIT\s+(?:\d+|\?)\s*(?:,\s*(?:\d+|\?))?(?:\s+OFFSET\s+(?:\d+|\?))?$/is';
+        $limitPattern = '/\sLIMIT\s+(?:\d+|\?)(?:\s*,\s*(?:\d+|\?))?(?:\s+OFFSET\s+(?:\d+|\?))?$/is';
         $cleanedQuery = preg_replace($limitPattern, '', $cleanedQuery) ?? $cleanedQuery;
 
         // Check if this is a complex query that needs wrapping
@@ -265,11 +270,13 @@ class PaginationBuilder implements PaginationBuilderInterface
     {
         // Remove existing LIMIT/OFFSET before adding a new one
         // Handles: LIMIT 10, LIMIT ?, LIMIT 10 OFFSET 5, LIMIT 10, 20 (MySQL syntax), LIMIT ? OFFSET ?
-        $limitPattern = '/\sLIMIT\s+(?:\d+|\?)\s*(?:,\s*(?:\d+|\?))?(?:\s+OFFSET\s+(?:\d+|\?))?/i';
-        $paginatedQuery = preg_replace($limitPattern, '', $sql);
+        $limitPattern = '/\sLIMIT\s+(?:\d+|\?)(?:\s*,\s*(?:\d+|\?))?(?:\s+OFFSET\s+(?:\d+|\?))?/i';
+        // The locking clause, if any, has to stay after LIMIT/OFFSET.
+        [$body, $lock] = RowLock::split($sql);
+        $paginatedQuery = preg_replace($limitPattern, '', $body) ?? $body;
         $paginatedQuery .= " LIMIT ? OFFSET ?";
 
-        return $paginatedQuery;
+        return $paginatedQuery . $lock;
     }
 
     /**
