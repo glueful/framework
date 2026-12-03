@@ -6,6 +6,61 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.97.0] - 2026-12-03 — Amadioha
+
+Bound API keys and webhooks: an API key or webhook subscription can belong to one owner (for
+example one business on a multi-tenant install), and core enforces that through a provider the
+owning extension supplies.
+
+### Added
+- **Bindings: an API key or a webhook subscription can belong to one owner.** A binding is an
+  opaque `type` + `id` pair (`Glueful\Bindings\Binding`) that core stores and compares but never
+  interprets. An extension gives a binding type meaning by implementing
+  `Glueful\Bindings\Contracts\BindingProvider` and tagging the service `bindings.providers`
+  (`BindingProvider::CONTAINER_TAG`); for example the tenancy extension can own type `tenant`.
+  The new `Glueful\Bindings\BindingRegistry` collects the providers: two providers claiming the
+  same type throw a `LogicException`, `enforcing($context, $type)` is true only when a provider
+  owns the type and is enforcing it right now, and `current($context)` returns the single active
+  binding, or throws `AmbiguousBindingException` when more than one is active (ask by type then).
+  With no provider registered, nothing is enforced and every binding is refused.
+- **Bound API keys.** `ApiKeyService::create()` accepts an optional `binding`, and
+  `apikey:create` a `--binding=type:id` option; `apikey:list` shows the binding. A bound key
+  only works inside its binding: after the key and its user are verified, authentication refuses
+  it unless that binding type is being enforced, then calls the provider's `enforce()` with the
+  key's resolved user, and sets an `api_key_binding` request attribute (`['type' => …, 'id' =>
+  …]`). This runs during authentication, so it applies on every route, whatever middleware the
+  route has. A refused binding gets the same 401 "Invalid API key" as an unknown key. A
+  conflicting selector (`BindingConflictException`, a `ForbiddenException`) is a 403: both
+  `ApiKeyAuthenticationProvider` and `AuthMiddleware` rethrow it instead of turning it into a 401.
+  If authentication fails after `enforce()` succeeded, the provider's `release()` runs.
+  `rotate()` copies the binding to the successor key, and nothing changes a key's binding.
+- **Bound webhook subscriptions.** `Webhook::subscribe()` takes an optional `Binding`. An event
+  goes to the active subscriptions bound to the binding it was raised in, plus every unbound
+  subscription; an event raised outside any binding goes to unbound subscriptions only.
+  `WebhookDispatcher::dispatch()` takes the binding from the new `binding` option (a `Binding`,
+  `['type' => …, 'id' => …]`, or `null` for "none") and otherwise asks the registry for the
+  current one. A subscription's binding is set when it is created and can't be changed: a new
+  owner needs a new subscription. That way queued and retried deliveries never reach another
+  owner's URL. The management API returns `binding` (`{type, id}` or `null`) on subscriptions,
+  accepts `binding` on create, filters the list with `?binding_type=&binding_id=`, and answers
+  `422` to an update that includes `binding`.
+- Creating a bound key or subscription for a binding type that is not being enforced right now
+  throws `BindingRefusedException` (the management API answers `422`).
+
+### Upgrade Notes
+- Two new core migrations add nullable `binding_type` / `binding_id` columns and an index:
+  `migrations/auth/004_AddApiKeyBinding` (`api_keys`) and
+  `migrations/webhooks/002_AddWebhookSubscriptionBinding` (`webhook_subscriptions`). Run
+  `php glueful migrate:run` to apply them. They are needed before you create a bound key or
+  subscription, or filter the subscription list by binding.
+- Nothing changes for existing keys and subscriptions: their binding columns stay null, unbound
+  keys authenticate as before, and unbound subscriptions keep receiving every event.
+- The new parameters are optional: `ApiKeyService::create()`'s `binding`,
+  `Webhook::subscribe()`'s fourth argument, and `WebhookDispatcher`'s third constructor argument
+  (a `BindingRegistry`; without it the dispatcher uses the container's).
+- An API key or subscription row can no longer have its `binding_type` / `binding_id` changed
+  through the model: `save()` throws a `LogicException`.
+
 ## [1.96.0] - 2026-12-03 — Alzirr
 
 Route switches: config keys that turn route groups on or off, safe under the route cache, for the

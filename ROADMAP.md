@@ -21,6 +21,18 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.97.0 — Amadioha (Released 2026-12-03)
+- **Bindings** — an opaque `{type, id}` owner for API keys and webhook subscriptions; extensions
+  give a type meaning through a `BindingProvider` tagged `bindings.providers` (tenancy owns
+  `tenant`). One provider per type; `BindingRegistry` answers enforcing/current.
+- **Bound API keys** — `create()`/`apikey:create --binding=type:id`; the provider confines the
+  request during authentication on every route; refused = generic 401, conflicting selector = 403;
+  rotation keeps the binding.
+- **Bound webhook subscriptions** — immutable binding; events reach their binding's subscriptions
+  plus unbound ones; the management API exposes and filters by `binding`.
+- Notes: minor; two additive migrations (`auth/004`, `webhooks/002`). Existing keys and
+  subscriptions unchanged.
+
 ### 1.96.0 — Alzirr (Released 2026-12-03)
 - **Route switches** — boolean config keys that turn route groups on or off. Providers declare
   them in `register()` (`declareRouteSwitch()`), apps in `api.route_switches`; routes files use
