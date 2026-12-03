@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Glueful\Console\Commands\ApiKey;
 
 use Glueful\Auth\ApiKey\ApiKeyService;
+use Glueful\Bindings\Binding;
+use Glueful\Bindings\Exceptions\BindingRefusedException;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Console\BaseCommand;
+use InvalidArgumentException;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
@@ -31,7 +34,13 @@ final class CreateCommand extends BaseCommand
             ->addOption('name', null, InputOption::VALUE_REQUIRED, 'Developer-facing label')
             ->addOption('scopes', null, InputOption::VALUE_REQUIRED, 'Comma-separated scopes (e.g. read:*,write:posts)')
             ->addOption('ips', null, InputOption::VALUE_REQUIRED, 'Comma-separated CIDR/IPs (e.g. 192.168.1.0/24)')
-            ->addOption('expires', null, InputOption::VALUE_REQUIRED, 'Expiration (datetime or relative, e.g. +1year)');
+            ->addOption('expires', null, InputOption::VALUE_REQUIRED, 'Expiration (datetime or relative, e.g. +1year)')
+            ->addOption(
+                'binding',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Confine the key to a binding, written type:id (e.g. tenant:<uuid>); permanent'
+            );
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -47,13 +56,30 @@ final class CreateCommand extends BaseCommand
         $ips = self::parseCsv($input->getOption('ips'));
         $expires = self::parseExpires($input->getOption('expires'));
 
-        $result = ApiKeyService::create($this->context, [
-            'user_uuid'   => $userId,
-            'name'        => $name,
-            'scopes'      => $scopes !== [] ? $scopes : null,
-            'allowed_ips' => $ips !== [] ? $ips : null,
-            'expires_at'  => $expires,
-        ]);
+        $binding = null;
+        $bindingOption = $input->getOption('binding');
+        if ($bindingOption !== null) {
+            try {
+                $binding = Binding::fromString(is_string($bindingOption) ? $bindingOption : '');
+            } catch (InvalidArgumentException $e) {
+                $output->writeln('<error>--binding: ' . $e->getMessage() . '</error>');
+                return self::FAILURE;
+            }
+        }
+
+        try {
+            $result = ApiKeyService::create($this->context, [
+                'user_uuid'   => $userId,
+                'name'        => $name,
+                'scopes'      => $scopes !== [] ? $scopes : null,
+                'allowed_ips' => $ips !== [] ? $ips : null,
+                'expires_at'  => $expires,
+                'binding'     => $binding,
+            ]);
+        } catch (BindingRefusedException $e) {
+            $output->writeln('<error>' . $e->getMessage() . '</error>');
+            return self::FAILURE;
+        }
 
         $output->writeln('');
         $output->writeln('┌──────────────────────────────────────────────────────────────┐');
@@ -71,6 +97,9 @@ final class CreateCommand extends BaseCommand
         }
         if ($expires !== null) {
             $output->writeln('Expires at: ' . $expires);
+        }
+        if ($binding !== null) {
+            $output->writeln('Binding: ' . $binding);
         }
 
         return self::SUCCESS;

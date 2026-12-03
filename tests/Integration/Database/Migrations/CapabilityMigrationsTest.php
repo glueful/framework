@@ -63,5 +63,8 @@ final class CapabilityMigrationsTest extends MigrationTestCase
         foreach (['locks', 'queue_jobs', 'webhook_subscriptions', 'webhook_deliveries'] as $table) {
             self::assertTrue($schema->hasTable($table), "{$table} must exist after a full migrate");
         }
+        // Bound subscriptions (webhooks/002) apply in the same run, after the create migration.
+        self::assertTrue($schema->hasColumn('webhook_subscriptions', 'binding_type'));
+        self::assertTrue($schema->hasColumn('webhook_subscriptions', 'binding_id'));
     }
 }

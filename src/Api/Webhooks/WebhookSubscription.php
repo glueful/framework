@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Api\Webhooks;
 
+use Glueful\Bindings\Concerns\HasBinding;
 use Glueful\Database\ORM\Model;
 use Glueful\Database\ORM\Relations\HasMany;
 use Glueful\Helpers\Utils;
@@ -14,6 +15,11 @@ use Glueful\Helpers\Utils;
  * Represents a webhook subscription that listens to specific events
  * and receives HTTP notifications when those events occur.
  *
+ * A subscription may be bound (binding_type / binding_id, see Glueful\Bindings): it then receives
+ * only events raised inside that binding. An unbound one receives every event. The binding is set
+ * at creation and never changes ({@see HasBinding}): DeliverWebhookJob reads the subscription's
+ * current URL and secret at send time, so re-binding would send queued payloads to a new owner.
+ *
  * @property int $id
  * @property string $uuid
  * @property string $url
@@ -21,11 +27,15 @@ use Glueful\Helpers\Utils;
  * @property string $secret
  * @property bool $is_active
  * @property array<string, mixed>|null $metadata
+ * @property string|null $binding_type
+ * @property string|null $binding_id
  * @property string $created_at
  * @property string $updated_at
  */
 class WebhookSubscription extends Model
 {
+    use HasBinding;
+
     protected string $table = 'webhook_subscriptions';
 
     /**
@@ -43,6 +53,8 @@ class WebhookSubscription extends Model
         'secret',
         'is_active',
         'metadata',
+        'binding_type',
+        'binding_id',
     ];
 
     /** @var array<string, string> */

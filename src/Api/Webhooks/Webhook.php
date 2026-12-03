@@ -6,6 +6,9 @@ namespace Glueful\Api\Webhooks;
 
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Api\Webhooks\Contracts\WebhookDispatcherInterface;
+use Glueful\Bindings\Binding;
+use Glueful\Bindings\BindingRegistry;
+use Glueful\Bindings\Exceptions\BindingRefusedException;
 
 /**
  * Webhook Facade
@@ -92,21 +95,46 @@ class Webhook
     /**
      * Create a new webhook subscription
      *
+     * A `$binding` makes the subscription receive only events raised inside that binding, for
+     * its whole life (it can't be changed later). Refused unless a provider is enforcing that
+     * binding type right now.
+     *
      * @param array<string>|string $events Events to subscribe to (supports wildcards)
      * @param string $url The webhook endpoint URL
      * @param array<string, mixed> $metadata Optional metadata
+     * @param Binding|null $binding Optional owner; null = unbound (receives every event)
      * @return WebhookSubscription The created subscription
+     * @throws BindingRefusedException when the binding's type is not being enforced
      */
-    public static function subscribe(array|string $events, string $url, array $metadata = []): WebhookSubscription
-    {
+    public static function subscribe(
+        array|string $events,
+        string $url,
+        array $metadata = [],
+        ?Binding $binding = null
+    ): WebhookSubscription {
+        $context = self::requireContext();
         $events = is_array($events) ? $events : [$events];
 
-        return WebhookSubscription::create(self::requireContext(), [
+        $attributes = [
             'url' => $url,
             'events' => $events,
             'is_active' => true,
             'metadata' => $metadata,
-        ]);
+        ];
+        // Binding columns are written only for a bound subscription, so an unbound one inserts
+        // exactly the columns it always did.
+        if ($binding !== null) {
+            if (!BindingRegistry::fromContext($context)->enforcing($context, $binding->type)) {
+                throw new BindingRefusedException(sprintf(
+                    'Cannot create a webhook subscription bound to "%s": that binding type is not being enforced.',
+                    $binding->type
+                ));
+            }
+            $attributes['binding_type'] = $binding->type;
+            $attributes['binding_id'] = $binding->id;
+        }
+
+        return WebhookSubscription::create($context, $attributes);
     }
 
     /**

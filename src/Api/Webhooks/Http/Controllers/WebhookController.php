@@ -16,12 +16,15 @@ use Glueful\Api\Webhooks\DTOs\WebhookSubscriptionUpdateData;
 use Glueful\Api\Webhooks\Webhook;
 use Glueful\Api\Webhooks\WebhookDelivery;
 use Glueful\Api\Webhooks\WebhookSubscription;
+use Glueful\Bindings\Binding;
+use Glueful\Bindings\Exceptions\BindingRefusedException;
 use Glueful\Controllers\BaseController;
 use Glueful\Http\Response;
 use Glueful\Routing\Attributes\ApiOperation;
 use Glueful\Routing\Attributes\ApiRequestBody;
 use Glueful\Routing\Attributes\ApiResponse;
 use Glueful\Routing\Attributes\QueryParam;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -69,10 +72,13 @@ class WebhookController extends BaseController
     #[ApiOperation(
         summary: 'List webhook subscriptions',
         description: 'Paginated list of webhook subscriptions. Optional `active=true` to return only '
-            . 'active ones, plus `page` and `per_page` (max 100).',
+            . 'active ones, `binding_type` / `binding_id` to return only subscriptions with that '
+            . 'binding, plus `page` and `per_page` (max 100).',
         tags: ['Webhooks'],
     )]
     #[QueryParam('active', type: 'boolean', description: 'When true, return only active subscriptions.')]
+    #[QueryParam('binding_type', type: 'string', description: 'Only subscriptions bound to this binding type.')]
+    #[QueryParam('binding_id', type: 'string', description: 'Only subscriptions bound to this binding id.')]
     #[QueryParam('page', type: 'integer', description: 'Page number (default 1).')]
     #[QueryParam('per_page', type: 'integer', description: 'Items per page (default 25, max 100).')]
     #[ApiResponse(200, schema: WebhookSubscriptionListData::class, description: 'Subscriptions page.')]
@@ -88,6 +94,13 @@ class WebhookController extends BaseController
 
         if ($activeOnly) {
             $query->where('is_active', true);
+        }
+
+        foreach (['binding_type', 'binding_id'] as $column) {
+            $value = $request->query->get($column);
+            if (is_string($value) && $value !== '') {
+                $query->where($column, $value);
+            }
         }
 
         // Get total count
@@ -129,7 +142,9 @@ class WebhookController extends BaseController
         summary: 'Create a webhook subscription',
         description: 'Subscribe an endpoint to events. Body: `url` (required, must be a valid URL — '
             . 'HTTPS when require_https is on), `events` (required, non-empty array; supports `*` and '
-            . '`prefix.*` wildcards), optional `metadata`. The signing `secret` is returned once.',
+            . '`prefix.*` wildcards), optional `metadata`, optional `binding` (`{type, id}`; the '
+            . 'subscription then receives only events raised in that binding, and the binding can '
+            . 'never be changed). The signing `secret` is returned once.',
         tags: ['Webhooks'],
     )]
     #[ApiRequestBody(schema: WebhookSubscriptionInputData::class)]
@@ -138,7 +153,8 @@ class WebhookController extends BaseController
         schema: WebhookSubscriptionCreatedData::class,
         description: 'Created subscription + signing secret.',
     )]
-    #[ApiResponse(400, description: 'Invalid URL or events.')]
+    #[ApiResponse(400, description: 'Invalid URL, events or binding.')]
+    #[ApiResponse(422, description: 'The binding type is not being enforced.')]
     public function createSubscription(Request $request): \Symfony\Component\HttpFoundation\Response
     {
         $this->requirePermission('system.config.edit');
@@ -159,11 +175,28 @@ class WebhookController extends BaseController
             return Response::error('HTTPS is required for webhook URLs', 400);
         }
 
-        $subscription = Webhook::subscribe(
-            $data['events'],
-            $data['url'],
-            $data['metadata'] ?? []
-        );
+        $binding = null;
+        if (isset($data['binding'])) {
+            if (!is_array($data['binding'])) {
+                return Response::error('Invalid binding: expected an object with type and id', 400);
+            }
+            try {
+                $binding = Binding::fromArray($data['binding']);
+            } catch (InvalidArgumentException $e) {
+                return Response::error('Invalid binding: ' . $e->getMessage(), 400);
+            }
+        }
+
+        try {
+            $subscription = Webhook::subscribe(
+                $data['events'],
+                $data['url'],
+                $data['metadata'] ?? [],
+                $binding
+            );
+        } catch (BindingRefusedException) {
+            return Response::error('The binding type is not being enforced', 422);
+        }
 
         return Response::success(
             $this->formatSubscription($subscription, true),
@@ -210,13 +243,15 @@ class WebhookController extends BaseController
     #[ApiOperation(
         summary: 'Update a webhook subscription',
         description: 'Partial update. Body may include `url`, `events` (non-empty array), `is_active`, '
-            . '`metadata`; only supplied fields change.',
+            . '`metadata`; only supplied fields change. `binding` is immutable: a body that includes '
+            . 'it is refused (create a new subscription for a new owner).',
         tags: ['Webhooks'],
     )]
     #[ApiRequestBody(schema: WebhookSubscriptionUpdateData::class)]
     #[ApiResponse(200, schema: WebhookSubscriptionData::class, description: 'Updated subscription.')]
     #[ApiResponse(400, description: 'Invalid URL or events.')]
     #[ApiResponse(404, description: 'No such subscription.')]
+    #[ApiResponse(422, description: 'The body tries to change the binding.')]
     public function updateSubscription(Request $request, string $id): \Symfony\Component\HttpFoundation\Response
     {
         $this->requirePermission('system.config.edit');
@@ -228,6 +263,16 @@ class WebhookController extends BaseController
         }
 
         $data = $this->getJsonBody($request);
+
+        // A binding is set at creation and never changes: re-binding would deliver queued and
+        // retried payloads to the new owner's URL, signed with the new owner's secret.
+        if (array_key_exists('binding', $data)) {
+            return Response::error(
+                'A subscription\'s binding cannot be changed; create a new subscription instead',
+                422
+            );
+        }
+
         $updates = [];
 
         if (isset($data['url'])) {
@@ -571,6 +616,7 @@ class WebhookController extends BaseController
             'events' => $subscription->events,
             'is_active' => $subscription->is_active,
             'metadata' => $subscription->metadata,
+            'binding' => $subscription->getBinding()?->toArray(),
             'created_at' => $subscription->created_at,
             'updated_at' => $subscription->updated_at,
         ];

@@ -9,13 +9,18 @@ use Glueful\Api\Webhooks\Contracts\WebhookDispatcherInterface;
 use Glueful\Api\Webhooks\Contracts\WebhookPayloadInterface;
 use Glueful\Api\Webhooks\Events\WebhookDispatchedEvent;
 use Glueful\Api\Webhooks\Jobs\DeliverWebhookJob;
+use Glueful\Bindings\Binding;
+use Glueful\Bindings\BindingRegistry;
+use Glueful\Bindings\Exceptions\AmbiguousBindingException;
 use Glueful\Events\EventService;
+use InvalidArgumentException;
 
 /**
  * Central webhook dispatcher
  *
  * Orchestrates webhook dispatching by:
- * - Finding matching subscriptions for events
+ * - Finding matching subscriptions for events (and, for bound subscriptions, the binding the
+ *   event was raised in)
  * - Creating delivery records
  * - Queueing delivery jobs
  */
@@ -23,13 +28,16 @@ class WebhookDispatcher implements WebhookDispatcherInterface
 {
     private WebhookPayloadInterface $payloadBuilder;
     private ?ApplicationContext $context;
+    private ?BindingRegistry $bindings = null;
 
     public function __construct(
         ?WebhookPayloadInterface $payloadBuilder = null,
-        ?ApplicationContext $context = null
+        ?ApplicationContext $context = null,
+        ?BindingRegistry $bindings = null
     ) {
         $this->context = $context;
         $this->payloadBuilder = $payloadBuilder ?? new WebhookPayload();
+        $this->bindings = $bindings;
     }
 
     /**
@@ -40,10 +48,20 @@ class WebhookDispatcher implements WebhookDispatcherInterface
      * - `connection` (string): queue connection, overriding `api.webhooks.connection`
      * - `delay` (int): seconds before the first delivery attempt
      *
+     * And one that selects the recipients:
+     * - `binding` (Binding|array{type: string, id: string}|null): the binding the event was raised
+     *   in. When the key is absent, the current binding is asked of the BindingRegistry. An
+     *   explicit null means "raised outside any binding".
+     *
+     * An event raised in a binding goes to the active subscriptions bound to that binding plus
+     * the unbound ones; an event raised outside any binding goes to unbound subscriptions only.
+     *
      * @param string $event Event name (e.g., 'user.created')
      * @param array<string, mixed> $data Event data
      * @param array<string, mixed> $options Additional options (see above)
      * @return array<WebhookDelivery> Created delivery records
+     * @throws AmbiguousBindingException when no binding is given and more than one is active
+     * @throws InvalidArgumentException when the `binding` option is malformed
      */
     public function dispatch(string $event, array $data, array $options = []): array
     {
@@ -61,10 +79,15 @@ class WebhookDispatcher implements WebhookDispatcherInterface
             throw new \RuntimeException('ApplicationContext is required for webhook dispatch.');
         }
 
+        $binding = $this->resolveBinding($this->context, $options);
+
+        // Filtered in PHP, like listensTo(): an unbound subscription matches every binding, a
+        // bound one only its own (a half-set binding matches nothing).
         $subscriptions = WebhookSubscription::query($this->context)
             ->where('is_active', true)
             ->get()
-            ->filter(fn(WebhookSubscription $sub) => $sub->listensTo($event));
+            ->filter(fn(WebhookSubscription $sub) => $sub->listensTo($event)
+                && (!$sub->isBound() || ($binding !== null && $sub->hasBinding($binding))));
 
         /** @var WebhookSubscription $subscription */
         foreach ($subscriptions as $subscription) {
@@ -85,6 +108,31 @@ class WebhookDispatcher implements WebhookDispatcherInterface
         }
 
         return $deliveries;
+    }
+
+    /**
+     * The binding the event was raised in: the `binding` option when the caller passed one
+     * (an explicit null = none), else the registry's single current binding.
+     *
+     * @param array<string, mixed> $options
+     */
+    private function resolveBinding(ApplicationContext $context, array $options): ?Binding
+    {
+        if (!array_key_exists('binding', $options)) {
+            return ($this->bindings ?? BindingRegistry::fromContext($context))->current($context);
+        }
+
+        $value = $options['binding'];
+        if ($value === null || $value instanceof Binding) {
+            return $value;
+        }
+        if (is_array($value)) {
+            return Binding::fromArray($value);
+        }
+
+        throw new InvalidArgumentException(
+            'The "binding" dispatch option must be a Binding, an array{type, id} or null.'
+        );
     }
 
     /**

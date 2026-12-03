@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Glueful\Container\Providers;
 
+use Glueful\Bindings\BindingRegistry;
+use Glueful\Bindings\Contracts\BindingProvider;
 use Glueful\Container\Definition\FactoryDefinition;
 use Glueful\Container\Definition\AliasDefinition;
 use Glueful\Container\Definition\DefinitionInterface;
@@ -898,6 +900,22 @@ final class CoreProvider extends BaseServiceProvider
         $defs['enhanced_rate_limit'] = new AliasDefinition(
             'enhanced_rate_limit',
             \Glueful\Api\RateLimiting\Middleware\EnhancedRateLimiterMiddleware::class
+        );
+
+        // ===== Bindings =====
+
+        // Binding providers (one per binding type) register under the 'bindings.providers' tag.
+        // A tag with no contributors has no binding, so has()-check it: no providers = an empty
+        // registry, where nothing is enforced and every binding is refused.
+        $defs[BindingRegistry::class] = new FactoryDefinition(
+            BindingRegistry::class,
+            static function (\Psr\Container\ContainerInterface $c): BindingRegistry {
+                $providers = $c->has(BindingProvider::CONTAINER_TAG)
+                    ? $c->get(BindingProvider::CONTAINER_TAG)
+                    : [];
+
+                return new BindingRegistry(is_iterable($providers) ? $providers : []);
+            }
         );
 
         // ===== Webhooks System =====

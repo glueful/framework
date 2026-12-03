@@ -31,6 +31,9 @@ final class CoreMigrationsTest extends MigrationTestCase
         self::assertTrue($schema->hasColumn('auth_sessions', 'user_uuid'));
         self::assertTrue($schema->hasColumn('api_keys', 'user_uuid'));
         self::assertTrue($schema->hasColumn('auth_refresh_tokens', 'session_uuid'));
+        // Bound keys (auth/004): nullable binding columns over the published api_keys table.
+        self::assertTrue($schema->hasColumn('api_keys', 'binding_type'));
+        self::assertTrue($schema->hasColumn('api_keys', 'binding_id'));
     }
 
     public function test_core_migrations_are_tracked_under_framework_source(): void
@@ -55,6 +58,7 @@ final class CoreMigrationsTest extends MigrationTestCase
                 '001_CreateAuthSessionsTable.php',
                 '002_CreateAuthRefreshTokensTable.php',
                 '003_CreateApiKeysTable.php',
+                '004_AddApiKeyBinding.php',
             ] as $file
         ) {
             self::assertArrayHasKey($file, $sourceByMigration, "$file should be recorded");

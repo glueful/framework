@@ -15,6 +15,7 @@ use Glueful\Auth\UserIdentity;
 use Psr\Container\ContainerInterface;
 use Glueful\Http\Exceptions\Domain\AuthenticationException;
 use Glueful\Permissions\Exceptions\UnauthorizedException as PermissionUnauthorizedException;
+use Glueful\Bindings\Exceptions\BindingConflictException;
 use Glueful\Events\Http\HttpAuthFailureEvent;
 use Glueful\Events\Http\HttpAuthSuccessEvent;
 use Glueful\Events\EventService;
@@ -176,6 +177,10 @@ class AuthMiddleware implements RouteMiddleware
             return $this->handleAuthenticationException($e, $request, $requestId);
         } catch (PermissionUnauthorizedException $e) {
             // Re-throw permission exceptions to be handled by the exception handler
+            throw $e;
+        } catch (BindingConflictException $e) {
+            // A bound credential used with a conflicting selector: the exception handler renders
+            // the 403. Never collapse it into a generic 401.
             throw $e;
         } catch (\Exception $e) {
             $this->logError('Unexpected error in auth middleware', $e, $request, $requestId);
