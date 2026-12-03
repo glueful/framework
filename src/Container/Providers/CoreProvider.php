@@ -632,9 +632,23 @@ final class CoreProvider extends BaseServiceProvider
             $this->autowire(\Glueful\Routing\FrontendMountRegistry::class);
         $defs[\Glueful\Routing\SpaMountController::class] =
             $this->autowire(\Glueful\Routing\SpaMountController::class);
+        // Route switches (config keys that turn route groups on or off). The framework's own are
+        // declared here; providers add theirs in register(). The Router factory freezes the
+        // registry BEFORE the Router loads the cached route table, so every switch's value is
+        // part of that table's signature.
+        $defs[\Glueful\Routing\RouteSwitches::class] = new FactoryDefinition(
+            \Glueful\Routing\RouteSwitches::class,
+            fn(): \Glueful\Routing\RouteSwitches => \Glueful\Routing\RouteSwitches::forContext(
+                $this->context
+            )
+        );
         $defs[\Glueful\Routing\Router::class] = new FactoryDefinition(
             \Glueful\Routing\Router::class,
-            fn(\Psr\Container\ContainerInterface $c) => new \Glueful\Routing\Router($c)
+            function (\Psr\Container\ContainerInterface $c): \Glueful\Routing\Router {
+                $c->get(\Glueful\Routing\RouteSwitches::class)->freeze();
+
+                return new \Glueful\Routing\Router($c);
+            }
         );
         $defs[\Glueful\Routing\AttributeRouteLoader::class] = new FactoryDefinition(
             \Glueful\Routing\AttributeRouteLoader::class,

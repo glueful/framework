@@ -38,6 +38,7 @@ class Router
     private ?AttributeRouteLoader $attributeLoader = null;
     private bool $warnUnprefixedRoutes = false;
     private bool $routesLoadedFromCache = false;
+    private ?RouteSwitches $fallbackRouteSwitches = null;
 
     public function __construct(ContainerInterface $container)
     {
@@ -1548,5 +1549,47 @@ class Router
     public function getContext(): ApplicationContext
     {
         return $this->container->get(ApplicationContext::class);
+    }
+
+    /**
+     * Register the routes in `$routes` only when the route switch `$configKey` is on
+     * ({@see RouteSwitches}). The switch must have been declared, normally with
+     * ServiceProvider::declareRouteSwitch() in register().
+     *
+     * @param callable(Router): void $routes
+     * @throws \LogicException when `$configKey` is not a declared route switch
+     */
+    public function whenEnabled(string $configKey, callable $routes): void
+    {
+        if ($this->routeSwitchEnabled($configKey)) {
+            $routes($this);
+        }
+    }
+
+    /**
+     * Whether the declared route switch `$configKey` is on; for route files that need the value
+     * itself (an `if` around several groups).
+     *
+     * @throws \LogicException when `$configKey` is not a declared route switch
+     */
+    public function routeSwitchEnabled(string $configKey): bool
+    {
+        return $this->routeSwitches()->enabled($configKey);
+    }
+
+    /**
+     * The container's registry; a container without one (a hand-built container, as in tests)
+     * gets a private registry with the framework's and the application's switches. That fallback is resolved
+     * after this Router was built, so its values are not part of a cached table's signature:
+     * applications always resolve the Router from the container, whose factory freezes the
+     * shared registry first.
+     */
+    private function routeSwitches(): RouteSwitches
+    {
+        if ($this->container->has(RouteSwitches::class)) {
+            return $this->container->get(RouteSwitches::class);
+        }
+
+        return $this->fallbackRouteSwitches ??= RouteSwitches::forContext($this->getContext());
     }
 }

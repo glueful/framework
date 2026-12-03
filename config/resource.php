@@ -24,6 +24,22 @@ return [
     |
     */
 
+    /*
+    |--------------------------------------------------------------------------
+    | Routes
+    |--------------------------------------------------------------------------
+    |
+    | The generic table CRUD routes (/data/{table}, guarded by `auth` and your
+    | permission checks). Set RESOURCE_ROUTES_ENABLED=false when the application
+    | exposes its own endpoints and should not serve generic table access. This is a
+    | route switch: changing it rebuilds the cached route table on the next boot.
+    |
+    */
+
+    'routes' => [
+        'enabled' => env('RESOURCE_ROUTES_ENABLED', true),
+    ],
+
     'security' => [
         'table_access_control' => env('RESOURCE_TABLE_ACCESS_CONTROL', false),
         'field_permissions' => env('RESOURCE_FIELD_PERMISSIONS', false),

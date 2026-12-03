@@ -244,6 +244,11 @@ class OpenApiGenerator
      */
     private function shouldIncludeResourceRoutes(): bool
     {
+        // Never document generic table routes the application switched off.
+        if (!(bool) config($this->context, 'resource.routes.enabled', true)) {
+            return false;
+        }
+
         return (bool) config($this->context, 'documentation.options.include_resource_routes', true);
     }
 

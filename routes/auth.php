@@ -30,7 +30,9 @@ $router->group(['prefix' => '/auth'], function (Router $router) {
     // so it is sent here and nowhere else. Registered ONLY when the transport is enabled:
     // "off by default" has to mean the endpoints are absent, not merely that they decline —
     // with default cookie names they would otherwise stay fully operational while disabled.
-    if ((bool) config($router->getContext(), 'auth.session_cookie.enabled', false)) {
+    // A route switch (RouteSwitches), so turning it off also drops the routes from a cached
+    // route table.
+    if ($router->routeSwitchEnabled('auth.session_cookie.enabled')) {
         $router->group(['prefix' => '/session'], function (Router $router) {
             $router->post('/refresh', [SessionController::class, 'refresh'])
                 ->middleware('rate_limit:30,60');

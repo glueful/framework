@@ -21,6 +21,16 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.96.0 — Alzirr (Released 2026-12-03)
+- **Route switches** — boolean config keys that turn route groups on or off. Providers declare
+  them in `register()` (`declareRouteSwitch()`), apps in `api.route_switches`; routes files use
+  `$router->whenEnabled()`, attribute-routed controllers `#[WhenEnabled]`. Each value is part of
+  the cached route table's signature, so a change in config or `.env` rebuilds the table.
+- **`RESOURCE_ROUTES_ENABLED`** switches off the generic `/data/{table}` routes (and their docs).
+- **Stale cached routes fixed** — the cookie session, upload and bulk routes are now switches;
+  turning one off in `.env` no longer leaves its routes live under the route cache.
+- Notes: minor; low risk. No default changes.
+
 ### 1.95.0 — Alya (Released 2026-12-03)
 - **Row locks in the query builder** — `lockForUpdate()` and `sharedLock()` on
   `db($context)->table(...)` and `Model::query($context)` add `FOR UPDATE` / `FOR SHARE` on
