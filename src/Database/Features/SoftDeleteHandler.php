@@ -86,18 +86,26 @@ class SoftDeleteHandler implements SoftDeleteHandlerInterface
             return;
         }
 
-        // Check if table has the deleted_at column before applying filters
-        if ($table !== null && !$this->tableHasDeletedAtColumn($table)) {
-            return;
+        // An aliased table reference ("users u" / "users as u") names the real table for the
+        // column check and the alias for the predicate. Qualifying the predicate keeps a join
+        // with another table that also has deleted_at from being ambiguous.
+        $column = $this->deletedAtColumn;
+        if ($table !== null) {
+            [$realTable, $qualifier] = self::splitTableReference($table);
+            if (!$this->tableHasDeletedAtColumn($realTable)) {
+                return;
+            }
+            if ($qualifier !== null) {
+                $column = $qualifier . '.' . $this->deletedAtColumn;
+            }
         }
-
 
         if ($this->onlyTrashed) {
             // Only show soft-deleted records
-            $whereClause->whereNotNull($this->deletedAtColumn);
+            $whereClause->whereNotNull($column);
         } elseif (!$this->withTrashed) {
             // Exclude soft-deleted records (default behavior)
-            $whereClause->whereNull($this->deletedAtColumn);
+            $whereClause->whereNull($column);
         }
         // If withTrashed is true, don't add any filter (show all records)
     }
@@ -214,6 +222,29 @@ class SoftDeleteHandler implements SoftDeleteHandlerInterface
         $stmt->execute($bindings);
 
         return $stmt->rowCount();
+    }
+
+    /**
+     * Split a table reference into the real table name and the name to qualify columns with.
+     * "users" gives ['users', 'users'], "users u" and "users as u" give ['users', 'u']. A
+     * schema-qualified name without an alias ("public.users") or anything that is not a plain
+     * `table [as] alias` reference gives a null qualifier, leaving the column unqualified.
+     *
+     * @return array{0: string, 1: ?string}
+     */
+    private static function splitTableReference(string $table): array
+    {
+        $reference = trim($table);
+        if (preg_match('/^([A-Za-z_][\w.]*)(?:\s+(?:as\s+)?([A-Za-z_]\w*))?$/i', $reference, $m) !== 1) {
+            return [$reference, null];
+        }
+        $realTable = $m[1];
+        $alias = $m[2] ?? '';
+        if ($alias !== '') {
+            return [$realTable, $alias];
+        }
+
+        return [$realTable, str_contains($realTable, '.') ? null : $realTable];
     }
 
     /**
