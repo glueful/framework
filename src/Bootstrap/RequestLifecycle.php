@@ -30,20 +30,44 @@ final class RequestLifecycle
         $this->onEnd[] = $callback;
     }
 
+    /**
+     * Run every begin-request callback. One that throws doesn't stop the rest; the first
+     * failure is rethrown once they have all run.
+     */
     public function beginRequest(): void
     {
-        foreach ($this->onBegin as $callback) {
-            $callback($this->context);
+        $this->runAll($this->onBegin);
+    }
+
+    /**
+     * Run every end-request callback, then reset request state. One that throws doesn't stop
+     * the rest or the reset; the first failure is rethrown afterwards.
+     */
+    public function endRequest(): void
+    {
+        try {
+            $this->runAll($this->onEnd);
+        } finally {
+            $this->context->resetRequestState();
         }
     }
 
-    public function endRequest(): void
+    /**
+     * @param array<callable> $callbacks
+     */
+    private function runAll(array $callbacks): void
     {
-        foreach ($this->onEnd as $callback) {
-            $callback($this->context);
+        $failure = null;
+        foreach ($callbacks as $callback) {
+            try {
+                $callback($this->context);
+            } catch (\Throwable $e) {
+                $failure ??= $e;
+            }
         }
-
-        $this->context->resetRequestState();
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 
     public function getContext(): ApplicationContext

@@ -15,6 +15,7 @@ use Glueful\Bindings\BindingRegistry;
 use Glueful\Bindings\Exceptions\BindingConflictException;
 use Glueful\Bindings\Exceptions\BindingRefusedException;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Console\Commands\ApiKey\CreateCommand;
 use Glueful\Container\Container;
 use Glueful\Framework;
 use Glueful\Routing\Middleware\AuthMiddleware;
@@ -23,6 +24,8 @@ use Glueful\Tests\Support\Auth\InMemoryUserProvider;
 use Glueful\Tests\Support\Bindings\FakeBindingProvider;
 use LogicException;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\HttpFoundation\ParameterBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -277,6 +280,57 @@ final class BoundApiKeyAuthenticationTest extends TestCase
     // ── Harness ──
 
     /** @return array{plain: string, key: ApiKey} */
+    // ── CLI: apikey:create --binding ──
+
+    public function testTheCliCreatesABoundKey(): void
+    {
+        $tester = $this->cli();
+        $exit = $tester->execute(['--user' => self::USER, '--name' => 'CLI', '--binding' => 'tenant:A']);
+
+        self::assertSame(Command::SUCCESS, $exit, $tester->getDisplay());
+        self::assertStringContainsString('Binding: tenant:A', $tester->getDisplay());
+        $key = ApiKey::query($this->context)->where('name', 'CLI')->first();
+        self::assertInstanceOf(ApiKey::class, $key);
+        self::assertSame('tenant', $key->binding_type);
+        self::assertSame('A', $key->binding_id);
+    }
+
+    public function testTheCliRejectsAMalformedBinding(): void
+    {
+        $tester = $this->cli();
+        $exit = $tester->execute(['--user' => self::USER, '--name' => 'CLI', '--binding' => 'no-colon']);
+
+        self::assertSame(Command::FAILURE, $exit);
+        self::assertStringContainsString('--binding', $tester->getDisplay());
+        self::assertNull(ApiKey::query($this->context)->where('name', 'CLI')->first());
+    }
+
+    public function testTheCliRefusesABindingTypeThatIsNotEnforced(): void
+    {
+        $this->provider->enforcingNow = false;
+        $tester = $this->cli();
+        $exit = $tester->execute(['--user' => self::USER, '--name' => 'CLI', '--binding' => 'tenant:A']);
+
+        self::assertSame(Command::FAILURE, $exit);
+        self::assertNull(ApiKey::query($this->context)->where('name', 'CLI')->first());
+    }
+
+    public function testTheCliCreatesAnUnboundKeyWithoutTheOption(): void
+    {
+        $tester = $this->cli();
+        $exit = $tester->execute(['--user' => self::USER, '--name' => 'CLI']);
+
+        self::assertSame(Command::SUCCESS, $exit, $tester->getDisplay());
+        $key = ApiKey::query($this->context)->where('name', 'CLI')->first();
+        self::assertInstanceOf(ApiKey::class, $key);
+        self::assertFalse($key->isBound());
+    }
+
+    private function cli(): CommandTester
+    {
+        return new CommandTester(new CreateCommand($this->context->getContainer(), $this->context));
+    }
+
     private function createBound(string $id): array
     {
         return ApiKeyService::create($this->context, [
