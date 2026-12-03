@@ -21,6 +21,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.97.2 — Amadioha (Released 2026-12-03)
+- **Soft-delete filter names its table** — joining two tables that both have `deleted_at` no
+  longer fails as ambiguous (PostgreSQL, SQLite); the filter is `"users"."deleted_at" IS NULL`.
+- **Aliased tables are filtered again** — `table('users u')` / `table('users as u')` skipped the
+  soft-delete filter and returned soft-deleted rows; the alias is now resolved.
+- Notes: patch; no configuration or schema changes.
+
 ### 1.97.1 — Amadioha (Released 2026-12-03)
 - **Request cleanup doesn't stop at the first failure** — every `RequestLifecycle` begin/end
   callback runs even when one throws, and `endRequest()` always resets request state (so a tenant
