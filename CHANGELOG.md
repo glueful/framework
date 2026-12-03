@@ -6,6 +6,56 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.96.0] - 2026-12-03 — Alzirr
+
+Route switches: config keys that turn route groups on or off, safe under the route cache, for the
+framework, extensions and applications alike. The generic table routes can now be switched off,
+and three existing config-gated route groups stop being served from a stale cached table.
+
+### Added
+- **Route switches: config keys that turn route groups on or off.** A service provider declares
+  one in `register()` with `$this->declareRouteSwitch('shop.storefront.enabled', default: true)`,
+  and its routes file registers the group with
+  `$router->whenEnabled('shop.storefront.enabled', fn (Router $router) => ...)`
+  (`$router->routeSwitchEnabled()` returns the value itself). The new
+  `Glueful\Routing\RouteSwitches` registry resolves every declared switch when the Router is
+  built, before it loads the cached route table, and folds the values into that table's
+  signature, so flipping a switch in config or `.env` rebuilds the table instead of serving the
+  cached routes. A plain `if (config(...))` in a routes file does not get this: the route cache
+  signature covers route and config files, not env values. Declaring a switch after the Router
+  was built, or using one that was never declared, throws a `LogicException`.
+- **Application route switches in `api.route_switches`** (`config key => default`). Apps
+  declare switches for their own routes in config (app service providers have no `register()`
+  hook) and use them the same way with `$router->whenEnabled()`. An invalid entry fails boot
+  outside production; in production it is skipped and logged.
+- **`#[WhenEnabled('switch')]` for attribute-routed controllers.** On the class it gates every
+  route of the controller; on a method, that action's routes. Repeatable: every listed switch
+  must be on. An undeclared switch throws, as with `$router->whenEnabled()`.
+- **`resource.routes.enabled` (`RESOURCE_ROUTES_ENABLED`, default `true`) switches off the
+  generic table CRUD routes** (`/data/{table}` and `/data/{table}/{uuid}`, plus the bulk routes)
+  for applications that serve only their own endpoints. With it off, the API docs no longer list
+  the resource routes either, whatever `documentation.options.include_resource_routes` says.
+
+### Fixed
+- **Turning a config-gated framework route group off now removes it under the route cache.**
+  The groups are route switches: the cookie session routes (`SESSION_COOKIE_ENABLED`,
+  `/auth/session/refresh` and `/auth/session/logout`), the upload routes (`UPLOADS_ENABLED`) and
+  the resource bulk routes (`RESOURCE_BULK_OPERATIONS`). Before, the route files checked config
+  directly, and the cached route table's signature does not cover env values, so after a change
+  in `.env` a cached table kept serving the routes registered under the previous value until the
+  cache was cleared. For the session routes that meant disabling the cookie transport left its
+  refresh and logout endpoints live.
+
+### Upgrade Notes
+- No defaults change: the generic table routes stay on (`RESOURCE_ROUTES_ENABLED=true`), and the
+  session, upload and bulk routes follow their existing settings.
+- A switched-off route is not registered, so requests to it get the router's standard `404`
+  (or `405` when another method on the same path is still registered).
+- Applications with their own `config/api.php` can add the `route_switches` block to declare
+  switches for their routes; without it, none are declared.
+- Route switches must be declared before the Router is built: in a provider's `register()`,
+  never `boot()`.
+
 ## [1.95.0] - 2026-12-03 — Alya
 
 Row locks in the query builder, the same clause for hand-written SQL, and two fixes that make

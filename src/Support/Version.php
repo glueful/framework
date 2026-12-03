@@ -13,11 +13,11 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.95.0';
+    public const VERSION = '1.96.0';
 
 
     /** Release code name */
-    public const NAME = 'Alya';
+    public const NAME = 'Alzirr';
 
 
     /** Release date */

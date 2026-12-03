@@ -23,7 +23,9 @@ $context = (isset($context) && $context instanceof ApplicationContext)
     ? $context
     : $router->getContext();
 
-if (!(bool) config($context, 'uploads.enabled', true)) {
+// A route switch (RouteSwitches), so turning uploads off also drops the routes from a cached
+// route table.
+if (!$router->routeSwitchEnabled('uploads.enabled')) {
     return;
 }
 

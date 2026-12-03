@@ -10,6 +10,7 @@ use Glueful\Notifications\Contracts\NotificationChannel;
 use Glueful\Notifications\Contracts\NotificationExtension;
 use Glueful\Notifications\Services\ChannelManager;
 use Glueful\Notifications\Services\NotificationDispatcher;
+use Glueful\Routing\RouteSwitches;
 use Glueful\Routing\Router;
 use Glueful\Bootstrap\ApplicationContext;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -45,6 +46,20 @@ abstract class ServiceProvider
          * Service mutation blocking is enforced at the container level via
          * bind/singleton/alias APIs when container is frozen.
          */
+    }
+
+    /**
+     * Declare a route switch: a boolean config key that turns a group of this provider's routes
+     * on or off, registered in the routes file with {@see Router::whenEnabled()}. Call it from
+     * register(): the switch's value becomes part of the compiled route table's signature, so
+     * flipping it (in config or `.env`) rebuilds the table instead of serving cached routes.
+     *
+     * @param bool $default the value when the config key is unset
+     * @throws \LogicException when called after the router was built
+     */
+    protected function declareRouteSwitch(string $configKey, bool $default = true): void
+    {
+        $this->app->get(RouteSwitches::class)->declare($configKey, $default);
     }
 
     /** Boot after all providers are registered. */

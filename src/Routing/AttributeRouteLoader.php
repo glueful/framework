@@ -7,6 +7,7 @@ namespace Glueful\Routing;
 use Glueful\Api\RateLimiting\Attributes\RateLimit;
 use Glueful\Api\RateLimiting\Attributes\RateLimitCost;
 use Glueful\Routing\Attributes\RequireScope;
+use Glueful\Routing\Attributes\WhenEnabled;
 use Glueful\Routing\Attributes\{Route, Controller, Middleware, Get, Post, Put, Patch, Delete, Options, Fields};
 use Glueful\Auth\Attributes\{RequiresPermission, RequiresRole};
 
@@ -55,6 +56,11 @@ class AttributeRouteLoader
             return;
         }
 
+        // #[WhenEnabled] on the class: no route of this controller while a switch is off
+        if (!$this->switchesOn($reflection->getAttributes(WhenEnabled::class))) {
+            return;
+        }
+
         // Get class-level attributes
         $classAttributes = $this->getClassAttributes($reflection);
         $prefix = $classAttributes['prefix'] ?? '';
@@ -68,6 +74,23 @@ class AttributeRouteLoader
 
             $this->processMethod($method, $className, $prefix, $classMiddleware);
         }
+    }
+
+    /**
+     * Whether every #[WhenEnabled] route switch is on (none listed: on).
+     *
+     * @param array<\ReflectionAttribute<WhenEnabled>> $attributes
+     * @throws \LogicException when a listed switch is not declared
+     */
+    private function switchesOn(array $attributes): bool
+    {
+        foreach ($attributes as $attribute) {
+            if (!$this->router->routeSwitchEnabled($attribute->newInstance()->switch)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -122,6 +145,11 @@ class AttributeRouteLoader
         string $prefix,
         array $classMiddleware
     ): void {
+        // #[WhenEnabled] on the action: none of its routes while a switch is off
+        if (!$this->switchesOn($method->getAttributes(WhenEnabled::class))) {
+            return;
+        }
+
         $methodName = $method->getName();
         $methodMiddleware = [];
 

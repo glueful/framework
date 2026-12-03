@@ -514,4 +514,21 @@ return [
             ],
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Application Route Switches
+    |--------------------------------------------------------------------------
+    |
+    | Boolean config keys that turn groups of the application's own routes on
+    | or off: `config key => default when unset`. Register the routes behind a
+    | switch with $router->whenEnabled('<key>', fn (Router $router) => ...).
+    | Each value is part of the cached route table's signature, so changing it
+    | (in config or .env) rebuilds the table on the next boot. Extensions
+    | declare theirs with ServiceProvider::declareRouteSwitch() instead.
+    |
+    | Example: 'route_switches' => ['reports.public_api' => false],
+    |
+    */
+    'route_switches' => [],
 ];
