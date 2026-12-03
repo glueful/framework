@@ -6,6 +6,22 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.97.1] - 2026-12-03 — Amadioha
+
+Request-boundary cleanup hardening for bound API keys.
+
+### Fixed
+- **Request-boundary callbacks no longer stop at the first failure.** `RequestLifecycle` used to
+  skip the remaining `onBeginRequest` / `onEndRequest` callbacks when one threw, and
+  `endRequest()` then skipped `resetRequestState()` too, so request state (for example a tenant
+  pinned by a bound API key) could carry into the next request on a long-running worker. Every
+  callback now runs, the request state is always reset, and the first failure is rethrown
+  afterwards.
+
+### Tests
+- `apikey:create --binding` is covered: a bound key is stored, a malformed binding and an
+  unenforced type are refused without creating a key, and the option stays optional.
+
 ## [1.97.0] - 2026-12-03 — Amadioha
 
 Bound API keys and webhooks: an API key or webhook subscription can belong to one owner (for

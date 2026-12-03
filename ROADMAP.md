@@ -21,6 +21,14 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.97.1 — Amadioha (Released 2026-12-03)
+- **Request cleanup doesn't stop at the first failure** — every `RequestLifecycle` begin/end
+  callback runs even when one throws, and `endRequest()` always resets request state (so a tenant
+  pinned by a bound key can't carry into the next request on a long-running worker); the first
+  failure is rethrown afterwards.
+- `apikey:create --binding` is now covered by tests.
+- Notes: patch; no configuration or schema changes.
+
 ### 1.97.0 — Amadioha (Released 2026-12-03)
 - **Bindings** — an opaque `{type, id}` owner for API keys and webhook subscriptions; extensions
   give a type meaning through a `BindingProvider` tagged `bindings.providers` (tenancy owns
