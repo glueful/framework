@@ -7,6 +7,9 @@ namespace Glueful\Auth\ApiKey;
 use Glueful\Auth\ApiKey\Exceptions\ApiKeyExpiredException;
 use Glueful\Auth\ApiKey\Exceptions\InvalidApiKeyException;
 use Glueful\Auth\ApiKey\Support\CidrMatcher;
+use Glueful\Bindings\Binding;
+use Glueful\Bindings\BindingRegistry;
+use Glueful\Bindings\Exceptions\BindingRefusedException;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Events\Database\EntityCreatedEvent;
 use Glueful\Events\Database\EntityUpdatedEvent;
@@ -76,24 +79,38 @@ final class ApiKeyService
     /**
      * Create a new API key. Returns the plaintext key ONCE; never stored.
      *
+     * An optional `binding` confines the key to that binding for its whole life (rotation keeps
+     * it; nothing changes it). Creating one is refused unless a provider is enforcing that binding
+     * type right now (see BindingRegistry::enforcing()).
+     *
      * @param array{
      *     user_uuid: string,
      *     name: string,
      *     scopes?: array<int, string>|null,
      *     allowed_ips?: array<int, string>|null,
      *     expires_at?: string|null,
+     *     binding?: Binding|null,
      * } $attrs
      * @return array{plain: string, key: ApiKey}
+     * @throws BindingRefusedException when the binding's type is not being enforced
      */
     public static function create(ApplicationContext $context, array $attrs): array
     {
+        $binding = $attrs['binding'] ?? null;
+        if ($binding !== null && !BindingRegistry::fromContext($context)->enforcing($context, $binding->type)) {
+            throw new BindingRefusedException(sprintf(
+                'Cannot create an API key bound to "%s": that binding type is not being enforced.',
+                $binding->type
+            ));
+        }
+
         $env = $context->getEnvironment();
         $plain = self::generatePlainKey($env, self::brand($context));
 
         $scopes = $attrs['scopes'] ?? null;
         $allowed = $attrs['allowed_ips'] ?? null;
 
-        $key = new ApiKey([
+        $columns = [
             'uuid'        => Utils::generateNanoID(),
             'user_uuid'   => $attrs['user_uuid'],
             'name'        => $attrs['name'],
@@ -102,7 +119,15 @@ final class ApiKeyService
             'scopes'      => is_array($scopes) ? json_encode(array_values($scopes)) : null,
             'allowed_ips' => is_array($allowed) ? json_encode(array_values($allowed)) : null,
             'expires_at'  => $attrs['expires_at'] ?? null,
-        ], $context);
+        ];
+        // Binding columns are written only for a bound key, so an unbound key inserts exactly the
+        // columns it always did.
+        if ($binding !== null) {
+            $columns['binding_type'] = $binding->type;
+            $columns['binding_id'] = $binding->id;
+        }
+
+        $key = new ApiKey($columns, $context);
 
         $key->save();
 
@@ -185,6 +210,9 @@ final class ApiKeyService
      * The successor key is unaffected by this clamp — it inherits `$existing->expires_at` as
      * captured before the predecessor's expiry is shortened.
      *
+     * The successor keeps the predecessor's binding: a rotation never moves a key to another
+     * binding (or unbinds it).
+     *
      * @return array{old_uuid: string, new_uuid: string, new_plain: string, old_expires_at: string}
      */
     public static function rotate(
@@ -195,7 +223,7 @@ final class ApiKeyService
         $env = $context->getEnvironment();
         $newPlain = self::generatePlainKey($env, self::brand($context));
 
-        $newKey = new ApiKey([
+        $columns = [
             'uuid'            => Utils::generateNanoID(),
             'user_uuid'       => $existing->user_uuid,
             'name'            => $existing->name . ' (rotated)',
@@ -205,7 +233,15 @@ final class ApiKeyService
             'allowed_ips'     => $existing->allowed_ips,
             'expires_at'      => $existing->expires_at,
             'rotated_from_id' => $existing->id,
-        ], $context);
+        ];
+        // Copy the stored columns verbatim (even a half-set pair, which authentication refuses),
+        // so rotation can never widen a key into an unbound one.
+        if ($existing->isBound()) {
+            $columns['binding_type'] = $existing->binding_type;
+            $columns['binding_id'] = $existing->binding_id;
+        }
+
+        $newKey = new ApiKey($columns, $context);
         $newKey->save();
 
         $graceDeadlineTs = time() + ($graceHours * 3600);
@@ -279,6 +315,7 @@ final class ApiKeyService
             'allowed_ips' => $key->allowed_ips,
             'expires_at'  => $key->expires_at,
             'revoked_at'  => $key->revoked_at,
+            'binding'     => $key->getBinding()?->toArray(),
         ];
     }
 

@@ -35,6 +35,9 @@ final class WebhookSubscriptionCreatedData
      */
     public ?array $metadata = null;
 
+    /** The binding (owner) whose events the subscription receives; null = unbound, receives every event. */
+    public ?WebhookBindingData $binding = null;
+
     /** Creation timestamp. */
     public ?string $created_at = null;
 

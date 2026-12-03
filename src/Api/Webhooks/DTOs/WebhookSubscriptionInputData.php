@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Glueful\Api\Webhooks\DTOs;
 
+use Glueful\Api\Webhooks\DTOs\Responses\WebhookBindingData;
+
 /**
  * Documentation-only request body for
  * {@see \Glueful\Api\Webhooks\Http\Controllers\WebhookController::createSubscription()}.
@@ -30,4 +32,10 @@ final class WebhookSubscriptionInputData
      * @var array<string,mixed>|null
      */
     public ?array $metadata = null;
+
+    /**
+     * Optional owner: the subscription then receives only events raised inside this binding.
+     * Permanent (an update can't change it). Refused unless that binding type is being enforced.
+     */
+    public ?WebhookBindingData $binding = null;
 }

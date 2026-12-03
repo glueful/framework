@@ -214,7 +214,10 @@ interface BindingProvider
 - **Provider.** `TenancyBindingProvider`, `type()` is `'tenant'`.
   - It is registered by the always-on control-plane provider, so it stays registered when
     enforcement is off.
-  - `isEnforcing()` is `SystemFlags::enforcementActive()`. With enforcement off, every
+  - `isEnforcing()` is true only once the enforcement-gated `TenancyServiceProvider` has booted
+    its enforcement (table scoping, query guard, insert stamping) without error; a host's own
+    enforcement switch (for example an app-level flag) decides whether that provider loads at
+    all. With enforcement off, every
     tenant-bound key is refused (§4.3), and no tenant-bound subscription or key can be created.
   - `current()` returns `Binding('tenant', <current tenant uuid>)` when a tenant context is set.
     That holds in requests, and in jobs through `PropagatesTenant`.

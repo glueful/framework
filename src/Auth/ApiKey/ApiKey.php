@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Auth\ApiKey;
 
+use Glueful\Bindings\Concerns\HasBinding;
 use Glueful\Database\ORM\Model;
 
 /**
@@ -11,6 +12,9 @@ use Glueful\Database\ORM\Model;
  *
  * Use ApiKeyService for generation, verification, rotation, and revocation —
  * this class is the data carrier; the service is the business logic.
+ *
+ * A key may be bound (binding_type / binding_id, see Glueful\Bindings): it then only works
+ * inside that binding. The binding is set at creation and never changes ({@see HasBinding}).
  *
  * @property int|null    $id
  * @property string      $uuid
@@ -23,11 +27,15 @@ use Glueful\Database\ORM\Model;
  * @property string|null $expires_at
  * @property int|null    $rotated_from_id
  * @property string|null $revoked_at
+ * @property string|null $binding_type
+ * @property string|null $binding_id
  * @property string|null $created_at
  * @property string|null $updated_at
  */
 final class ApiKey extends Model
 {
+    use HasBinding;
+
     protected string $table = 'api_keys';
 
     /**
@@ -49,6 +57,8 @@ final class ApiKey extends Model
         'expires_at',
         'rotated_from_id',
         'revoked_at',
+        'binding_type',
+        'binding_id',
     ];
 
     /**
