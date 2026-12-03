@@ -108,6 +108,20 @@ interface QueryStateInterface
     public function getOffset(): ?int;
 
     /**
+     * Set the row lock the SELECT takes (a RowLock::UPDATE / RowLock::SHARE mode, or null for none)
+     *
+     * @param 'update'|'share'|null $mode
+     */
+    public function setLock(?string $mode): void;
+
+    /**
+     * Get the row lock mode, or null for a plain read
+     *
+     * @return 'update'|'share'|null
+     */
+    public function getLock(): ?string;
+
+    /**
      * Set GROUP BY columns
      *
      * @param array<string> $columns

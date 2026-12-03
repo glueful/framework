@@ -6,6 +6,7 @@ namespace Glueful\Auth;
 
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
+use Glueful\Database\Query\RowLock;
 use Glueful\Helpers\Utils;
 use PDO;
 
@@ -142,9 +143,7 @@ JOIN auth_sessions s ON s.uuid = rt.session_uuid
 WHERE rt.token_hash = :token_hash
 LIMIT 1
 SQL;
-            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
-                $selectSql .= ' FOR UPDATE';
-            }
+            $selectSql .= RowLock::clause((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME), RowLock::UPDATE);
             $selectStmt = $pdo->prepare($selectSql);
             $lockWaitStartedAt = microtime(true);
             $selectStmt->execute(['token_hash' => $oldHash]);

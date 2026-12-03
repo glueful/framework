@@ -20,6 +20,7 @@ use Glueful\Database\Features\Interfaces\PaginationBuilderInterface;
 use Glueful\Database\Features\Interfaces\SoftDeleteHandlerInterface;
 use Glueful\Database\Features\Interfaces\QueryValidatorInterface;
 use Glueful\Database\Features\Interfaces\QueryPurposeInterface;
+use Glueful\Database\Query\RowLock;
 use Glueful\Database\RawExpression;
 
 /**
@@ -514,6 +515,28 @@ class QueryBuilder implements QueryBuilderInterface
     /**
      * {@inheritdoc}
      *
+     * Only holds the lock inside a transaction; outside one each statement commits on its own.
+     */
+    public function lockForUpdate(): static
+    {
+        $this->state->setLock(RowLock::UPDATE);
+        return $this;
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * Only holds the lock inside a transaction; outside one each statement commits on its own.
+     */
+    public function sharedLock(): static
+    {
+        $this->state->setLock(RowLock::SHARE);
+        return $this;
+    }
+
+    /**
+     * {@inheritdoc}
+     *
      * @return list<array<string,mixed>>
      */
     public function get(): array
@@ -531,7 +554,8 @@ class QueryBuilder implements QueryBuilderInterface
             $bindings,
             $this->cacheTtl,
             $this->cacheTags,
-            $this->cacheEnabled
+            // A cached result would skip the read, and with it the lock.
+            $this->cacheEnabled && $this->state->getLock() === null
         );
 
         // Rows originate from PDO fetchAll (a list); the cache round-trip widens
@@ -1157,6 +1181,9 @@ class QueryBuilder implements QueryBuilderInterface
         if ($offset !== null) {
             $sql .= " OFFSET {$offset}";
         }
+
+        // The locking clause comes last on both PostgreSQL and MySQL, after LIMIT/OFFSET.
+        $sql .= $this->selectBuilder->buildLockClause($this->state);
 
         return $sql;
     }

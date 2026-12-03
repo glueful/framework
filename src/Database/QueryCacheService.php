@@ -194,8 +194,9 @@ class QueryCacheService
             return false;
         }
 
-        // Skip queries with FOR UPDATE or other locking clauses
-        if (preg_match('/FOR\s+UPDATE\b/i', $query) === 1) {
+        // Skip locking reads: a cached result would skip the read, and with it the lock
+        $locking = '/\bFOR\s+(?:NO\s+KEY\s+UPDATE|UPDATE|KEY\s+SHARE|SHARE)\b|\bLOCK\s+IN\s+SHARE\s+MODE\b/i';
+        if (preg_match($locking, $query) === 1) {
             return false;
         }
 

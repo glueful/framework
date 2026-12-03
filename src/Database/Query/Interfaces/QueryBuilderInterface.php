@@ -172,6 +172,18 @@ interface QueryBuilderInterface
     public function offset(int $count): static;
 
     /**
+     * Lock the selected rows for update until the transaction ends (` FOR UPDATE` on PostgreSQL
+     * and MySQL; no clause on SQLite, whose write transactions already lock the database)
+     */
+    public function lockForUpdate(): static;
+
+    /**
+     * Take a shared lock on the selected rows until the transaction ends (` FOR SHARE` on
+     * PostgreSQL, ` LOCK IN SHARE MODE` on MySQL; no clause on SQLite)
+     */
+    public function sharedLock(): static;
+
+    /**
      * Execute query and return all results
      *
      * @return list<array<string,mixed>>
