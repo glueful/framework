@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Glueful\Database\Query\Interfaces;
 
+use Closure;
+use Glueful\Database\Query\JoinConditions;
+
 /**
  * QueryBuilder Interface
  *
@@ -121,24 +124,44 @@ interface QueryBuilderInterface
 
     /**
      * Add JOIN clause
+     *
+     * Either a single column comparison (`join('p', 'p.user_id', '=', 'u.id')`) or a closure
+     * that builds the ON clause (`join('p', fn (JoinConditions $j) => $j->on(...)->whereNull(...))`);
+     * the closure form takes no operator or second column.
+     *
+     * @param string|Closure(JoinConditions): mixed $first
      */
     public function join(
         string $table,
-        string $first,
-        string $operator,
-        string $second,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null,
         string $type = 'INNER'
     ): static;
 
     /**
      * Add LEFT JOIN clause
+     *
+     * @param string|Closure(JoinConditions): mixed $first
      */
-    public function leftJoin(string $table, string $first, string $operator, string $second): static;
+    public function leftJoin(
+        string $table,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null
+    ): static;
 
     /**
      * Add RIGHT JOIN clause
+     *
+     * @param string|Closure(JoinConditions): mixed $first
      */
-    public function rightJoin(string $table, string $first, string $operator, string $second): static;
+    public function rightJoin(
+        string $table,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null
+    ): static;
 
     /**
      * Add GROUP BY clause

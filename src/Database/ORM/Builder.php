@@ -7,6 +7,7 @@ namespace Glueful\Database\ORM;
 use Closure;
 use Glueful\Database\ORM\Contracts\ExtendsBuilder;
 use Glueful\Database\ORM\Contracts\Scope;
+use Glueful\Database\Query\JoinConditions;
 use Glueful\Database\QueryBuilder;
 use Glueful\Http\Exceptions\Domain\ModelNotFoundException;
 
@@ -1496,8 +1497,11 @@ class Builder
     /**
      * Add a join clause to the query
      *
+     * Pass a closure as $first (and no operator/second) to build a multi-condition ON clause
+     * with JoinConditions.
+     *
      * @param string $table
-     * @param string $first
+     * @param string|Closure(JoinConditions): mixed $first
      * @param string|null $operator
      * @param string|null $second
      * @param string $type
@@ -1505,14 +1509,11 @@ class Builder
      */
     public function join(
         string $table,
-        string $first,
+        string|Closure $first,
         ?string $operator = null,
         ?string $second = null,
         string $type = 'inner'
     ): static {
-        if ($operator === null || $second === null) {
-            throw new \InvalidArgumentException('join() requires both an operator and a second column.');
-        }
         $this->query->join($table, $first, $operator, $second, $type);
 
         return $this;
@@ -1522,13 +1523,17 @@ class Builder
      * Add a left join clause to the query
      *
      * @param string $table
-     * @param string $first
+     * @param string|Closure(JoinConditions): mixed $first
      * @param string|null $operator
      * @param string|null $second
      * @return static
      */
-    public function leftJoin(string $table, string $first, ?string $operator = null, ?string $second = null): static
-    {
+    public function leftJoin(
+        string $table,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null
+    ): static {
         return $this->join($table, $first, $operator, $second, 'left');
     }
 
@@ -1536,13 +1541,17 @@ class Builder
      * Add a right join clause to the query
      *
      * @param string $table
-     * @param string $first
+     * @param string|Closure(JoinConditions): mixed $first
      * @param string|null $operator
      * @param string|null $second
      * @return static
      */
-    public function rightJoin(string $table, string $first, ?string $operator = null, ?string $second = null): static
-    {
+    public function rightJoin(
+        string $table,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null
+    ): static {
         return $this->join($table, $first, $operator, $second, 'right');
     }
 

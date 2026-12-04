@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Database;
 
+use Closure;
 use Glueful\Database\Query\Interfaces\QueryBuilderInterface;
 use Glueful\Database\Query\Interfaces\QueryStateInterface;
 use Glueful\Database\Query\Interfaces\WhereClauseInterface;
@@ -346,7 +347,7 @@ class QueryBuilder implements QueryBuilderInterface
      */
     public function hasJoins(): bool
     {
-        return $this->state->getJoins() !== [];
+        return $this->joinClause->hasJoins();
     }
 
     /**
@@ -398,26 +399,57 @@ class QueryBuilder implements QueryBuilderInterface
     /**
      * {@inheritdoc}
      */
-    public function join(string $table, string $first, string $operator, string $second, string $type = 'INNER'): static
-    {
+    public function join(
+        string $table,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null,
+        string $type = 'INNER'
+    ): static {
         $this->queryValidator->validateTableName($table);
+
+        if ($first instanceof Closure) {
+            if ($operator !== null || $second !== null) {
+                throw new \InvalidArgumentException(
+                    'A join built with a closure takes no operator or second column.'
+                );
+            }
+            $conditions = $this->joinClause->newConditions();
+            $first($conditions);
+            $this->joinClause->addWithConditions($table, $conditions, $type);
+
+            return $this;
+        }
+
+        if ($operator === null || $second === null) {
+            throw new \InvalidArgumentException('join() requires both an operator and a second column.');
+        }
         $this->joinClause->add($table, $first, $operator, $second, $type);
+
         return $this;
     }
 
     /**
      * {@inheritdoc}
      */
-    public function leftJoin(string $table, string $first, string $operator, string $second): static
-    {
+    public function leftJoin(
+        string $table,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null
+    ): static {
         return $this->join($table, $first, $operator, $second, 'LEFT');
     }
 
     /**
      * {@inheritdoc}
      */
-    public function rightJoin(string $table, string $first, string $operator, string $second): static
-    {
+    public function rightJoin(
+        string $table,
+        string|Closure $first,
+        ?string $operator = null,
+        ?string $second = null
+    ): static {
         return $this->join($table, $first, $operator, $second, 'RIGHT');
     }
 
@@ -591,7 +623,7 @@ class QueryBuilder implements QueryBuilderInterface
 
         // Build count query
         $countSql = $this->buildCountQuery();
-        $bindings = $this->getWhereBindings();
+        $bindings = $this->getJoinAndWhereBindings();
 
         $result = $this->queryExecutor->executeQuery(
             $countSql,
@@ -624,7 +656,7 @@ class QueryBuilder implements QueryBuilderInterface
 
         // Build max query
         $maxSql = $this->buildMaxQuery($column);
-        $bindings = $this->getWhereBindings();
+        $bindings = $this->getJoinAndWhereBindings();
 
         $result = $this->queryExecutor->executeQuery(
             $maxSql,
@@ -1223,8 +1255,7 @@ class QueryBuilder implements QueryBuilderInterface
     {
         // Return bindings in SQL clause order so positional `?` placeholders line up:
         // SELECT -> JOIN -> WHERE -> HAVING (matches buildSelectQuery()).
-        // JoinClause::getBindings() is always empty today, but ordering it before
-        // WHERE keeps the contract correct if joins ever bind values.
+        // Closure-built joins bind values (JoinConditions::where()), so JOIN comes before WHERE.
         $bindings = [];
         $bindings = array_merge($bindings, $this->state->getSelectRawBindings());
         $bindings = array_merge($bindings, $this->joinClause->getBindings());
@@ -1235,12 +1266,12 @@ class QueryBuilder implements QueryBuilderInterface
     }
 
     /**
-     * Get WHERE clause bindings only
+     * Bindings for the COUNT/MAX queries, which carry the JOIN and WHERE clauses but no select list
      *
      * @return array<mixed>
      */
-    private function getWhereBindings(): array
+    private function getJoinAndWhereBindings(): array
     {
-        return $this->whereClause->getBindings();
+        return array_merge($this->joinClause->getBindings(), $this->whereClause->getBindings());
     }
 }

@@ -16,7 +16,19 @@ use Glueful\Database\Query\Interfaces\JoinClauseInterface;
  */
 class JoinClause implements JoinClauseInterface
 {
-    /** @var array<array{type: string, table: string, first: string, operator: string, second: string}> */
+    /**
+     * A join is either a single column comparison (first/operator/second) or a closure-built
+     * ON clause (conditions).
+     *
+     * @var array<array{
+     *   type: string,
+     *   table: string,
+     *   first?: string,
+     *   operator?: string,
+     *   second?: string,
+     *   conditions?: JoinConditions
+     * }>
+     */
     protected array $joins = [];
     protected DatabaseDriver $driver;
 
@@ -110,13 +122,44 @@ class JoinClause implements JoinClauseInterface
     }
 
     /**
-     * Get parameter bindings for joins
+     * A fresh, empty ON clause for the closure form of join().
+     */
+    public function newConditions(): JoinConditions
+    {
+        return new JoinConditions($this->driver);
+    }
+
+    /**
+     * Add a join whose ON clause was built with JoinConditions.
+     */
+    public function addWithConditions(string $table, JoinConditions $conditions, string $type = 'INNER'): void
+    {
+        if ($conditions->isEmpty()) {
+            throw new \InvalidArgumentException("The join on '{$table}' has no ON conditions.");
+        }
+
+        $this->joins[] = [
+            'type' => SqlOperators::assertJoinType(strtoupper($type)),
+            'table' => $table,
+            'conditions' => $conditions,
+        ];
+    }
+
+    /**
+     * Get parameter bindings for joins, in join order
+     *
+     * @return list<mixed>
      */
     public function getBindings(): array
     {
-        // JOIN clauses typically don't have parameter bindings
-        // as they use column references, but this method is required by the interface
-        return [];
+        $bindings = [];
+        foreach ($this->joins as $join) {
+            if (isset($join['conditions'])) {
+                $bindings = array_merge($bindings, $join['conditions']->getBindings());
+            }
+        }
+
+        return $bindings;
     }
 
     /**
@@ -138,15 +181,25 @@ class JoinClause implements JoinClauseInterface
     /**
      * Build a single JOIN clause
      *
-     * @param array{type: string, table: string, first: string, operator: string, second: string} $join
+     * @param array{
+     *   type: string,
+     *   table: string,
+     *   first?: string,
+     *   operator?: string,
+     *   second?: string,
+     *   conditions?: JoinConditions
+     * } $join
      */
     protected function buildJoinClause(array $join): string
     {
         $type = $join['type'];
         $table = $this->driver->wrapIdentifier($join['table']);
-        $first = $this->formatJoinColumn($join['first']);
-        $operator = $join['operator'];
-        $second = $this->formatJoinColumn($join['second']);
+        if (isset($join['conditions'])) {
+            return "{$type} JOIN {$table} ON {$join['conditions']->toSql()}";
+        }
+        $first = $this->formatJoinColumn($join['first'] ?? '');
+        $operator = $join['operator'] ?? '=';
+        $second = $this->formatJoinColumn($join['second'] ?? '');
 
         return "{$type} JOIN {$table} ON {$first} {$operator} {$second}";
     }

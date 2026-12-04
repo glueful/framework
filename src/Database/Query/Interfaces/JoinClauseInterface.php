@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Glueful\Database\Query\Interfaces;
 
+use Glueful\Database\Query\JoinConditions;
+
 /**
  * JoinClause Interface
  *
@@ -64,6 +66,16 @@ interface JoinClauseInterface
      * Add a join clause
      */
     public function add(string $table, string $first, string $operator, string $second, string $type = 'INNER'): void;
+
+    /**
+     * A fresh, empty ON clause for the closure form of join()
+     */
+    public function newConditions(): JoinConditions;
+
+    /**
+     * Add a join whose ON clause was built with JoinConditions
+     */
+    public function addWithConditions(string $table, JoinConditions $conditions, string $type = 'INNER'): void;
 
     /**
      * Get parameter bindings for joins
