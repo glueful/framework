@@ -1161,11 +1161,6 @@ class LogManager implements LoggerInterface, LogManagerInterface
         if (session_status() === PHP_SESSION_ACTIVE) {
             $authInfo['session_id'] = session_id();
             $authInfo['auth_type'] = 'session';
-
-            // Safely get user ID if available
-            if (isset($_SESSION['user_id'])) {
-                $authInfo['user_id'] = $_SESSION['user_id'];
-            }
         }
 
         return $authInfo === [] ? null : $authInfo;

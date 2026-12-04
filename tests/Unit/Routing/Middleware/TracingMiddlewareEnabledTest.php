@@ -9,6 +9,7 @@ use Glueful\Container\Bootstrap\ContainerFactory;
 use Glueful\Http\Response;
 use Glueful\Observability\Tracing\NoopSpanBuilder;
 use Glueful\Observability\Tracing\SpanBuilderInterface;
+use Glueful\Observability\Tracing\SpanInterface;
 use Glueful\Observability\Tracing\TracerInterface;
 use Glueful\Routing\Middleware\TracingMiddleware;
 use PHPUnit\Framework\TestCase;
@@ -55,6 +56,57 @@ final class TracingMiddlewareEnabledTest extends TestCase
         $middleware->handle(Request::create('/x'), static fn() => new Response('ok', 200));
 
         $this->assertSame(1, $spans);
+    }
+
+    public function testTheEndUserComesFromTheRequestNotTheSession(): void
+    {
+        $span = new class implements SpanInterface {
+            /** @var array<string, mixed> */
+            public array $attributes = [];
+
+            public function setAttribute(string $key, mixed $value): void
+            {
+                $this->attributes[$key] = $value;
+            }
+
+            public function end(): void
+            {
+            }
+        };
+        $tracer = new class ($span) implements TracerInterface {
+            public function __construct(private SpanInterface $span)
+            {
+            }
+
+            /** @param array<string, mixed> $attrs */
+            public function startSpan(string $name, array $attrs = []): SpanBuilderInterface
+            {
+                $span = $this->span;
+                return new class ($span) extends NoopSpanBuilder {
+                    public function __construct(private SpanInterface $span)
+                    {
+                    }
+
+                    public function startSpan(): SpanInterface
+                    {
+                        return $this->span;
+                    }
+                };
+            }
+        };
+
+        $_SESSION['user_uuid'] = 'stale-session-user';
+        try {
+            $request = Request::create('/x');
+            (new TracingMiddleware($tracer, true))->handle($request, static function (Request $r) {
+                $r->attributes->set('auth.user.uuid', 'request-user');
+                return new Response('ok', 200);
+            });
+        } finally {
+            unset($_SESSION['user_uuid']);
+        }
+
+        $this->assertSame('request-user', $span->attributes['enduser.id'] ?? null);
     }
 
     /**

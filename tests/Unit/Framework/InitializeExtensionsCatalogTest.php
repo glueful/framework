@@ -63,7 +63,7 @@ final class InitializeExtensionsCatalogTest extends TestCase
         $this->invokeInitialize($this->frameworkWithContainer($stub));
     }
 
-    public function test_discovery_failure_is_swallowed_and_catalog_still_runs(): void
+    public function test_discovery_failure_stops_the_boot(): void
     {
         $stub = new class {
             public bool $catalogRan = false;
@@ -83,8 +83,36 @@ final class InitializeExtensionsCatalogTest extends TestCase
             }
         };
 
-        // Must NOT throw — discovery errors are logged, not fatal.
+        // Discovery errors are fatal: the catalog must not be built from a partial provider list.
+        try {
+            $this->invokeInitialize($this->frameworkWithContainer($stub));
+            self::fail('discovery failure must propagate');
+        } catch (\RuntimeException $e) {
+            self::assertSame('discover boom', $e->getMessage());
+        }
+        self::assertFalse($stub->catalogRan, 'catalog build does not run after a discovery failure');
+    }
+
+    public function test_provider_boot_failure_stops_the_boot(): void
+    {
+        $stub = new class {
+            public function discover(): void
+            {
+            }
+            public function aggregatePermissionCatalog(): void
+            {
+            }
+            public function registerProviderGateExtensions(): void
+            {
+            }
+            public function boot(): void
+            {
+                throw new \RuntimeException('boot boom');
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('boot boom');
         $this->invokeInitialize($this->frameworkWithContainer($stub));
-        self::assertTrue($stub->catalogRan, 'catalog build runs even after discovery failure');
     }
 }

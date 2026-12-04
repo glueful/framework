@@ -154,9 +154,7 @@ final class ExtensionManager
                     "Provider failed during boot()",
                     ['provider' => $providerClass, 'error' => $e->getMessage()]
                 );
-                if ($context->getEnvironment() !== 'production') {
-                    throw $e;
-                }
+                throw self::providerFailure($providerClass, 'boot()', $e);
             }
         }
 
@@ -166,9 +164,8 @@ final class ExtensionManager
     /**
      * Build the declarative permission catalog from framework core + all registered providers.
      *
-     * This is intentionally a dedicated pass, NOT part of register()/boot() — those wrap each
-     * provider in catch(\Throwable) and only log, which would swallow collision/dangling-grant
-     * errors. Catalog errors must be fatal, so this method lets them propagate.
+     * A dedicated pass, separate from register()/boot(): the catalog is built from every
+     * provider at once, after all have registered. Catalog errors are fatal.
      */
     public function aggregatePermissionCatalog(): void
     {
@@ -278,6 +275,7 @@ final class ExtensionManager
             $this->providers[$providerClass] = new $providerClass($this->container);
         } catch (\Throwable $e) {
             $this->log("Failed to instantiate provider", ['provider' => $providerClass, 'error' => $e->getMessage()]);
+            throw self::providerFailure($providerClass, 'construction', $e);
         }
     }
 
@@ -294,9 +292,7 @@ final class ExtensionManager
                     "Provider failed during register()",
                     ['provider' => $providerClass, 'error' => $e->getMessage()]
                 );
-                if ($context->getEnvironment() !== 'production') {
-                    throw $e;
-                }
+                throw self::providerFailure($providerClass, 'register()', $e);
             }
         }
     }
@@ -581,6 +577,19 @@ final class ExtensionManager
     /**
      * Log with PSR-3 or fallback
      */
+    /**
+     * The boot-stopping error for a failed provider. It names the provider, which the original
+     * exception usually doesn't, and keeps that exception as the previous one.
+     */
+    private static function providerFailure(string $providerClass, string $phase, \Throwable $e): \RuntimeException
+    {
+        return new \RuntimeException(
+            "Extension provider {$providerClass} failed during {$phase}: " . $e->getMessage(),
+            0,
+            $e
+        );
+    }
+
     /**
      * @param array<string, mixed> $context
      */

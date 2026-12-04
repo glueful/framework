@@ -393,33 +393,34 @@ class Framework
      */
     private function initializeHttpLayer(): void
     {
-        try {
-            $context = $this->requireContext();
-            $container = $this->requireContainer();
+        // Fail-fast: a route file or controller that fails to load must stop the boot. Serving
+        // an app with part of its routes silently missing is worse than not serving it.
+        $context = $this->requireContext();
+        $container = $this->requireContainer();
 
-            // Set webhook context for API webhook operations
-            Webhook::setContext($context);
+        // Set webhook context for API webhook operations
+        Webhook::setContext($context);
 
-            // Get the Next-Gen Router instance
-            $router = $container->get(\Glueful\Routing\Router::class);
+        // Get the Next-Gen Router instance
+        $router = $container->get(\Glueful\Routing\Router::class);
 
-            // Load routes using a single manifest to keep sources centralized
-            RouteManifest::load($router, $context);
+        // Load routes using a single manifest to keep sources centralized
+        RouteManifest::load($router, $context);
 
-            // Auto-discover controllers with attributes if directory exists
-            if (is_dir($this->basePath . '/app/Controllers')) {
-                $attributeLoader = $container->get(\Glueful\Routing\AttributeRouteLoader::class);
-                $attributeLoader->scanDirectory($this->basePath . '/app/Controllers');
+        // Auto-discover controllers with attributes if directory exists
+        if (is_dir($this->basePath . '/app/Controllers')) {
+            $attributeLoader = $container->get(\Glueful\Routing\AttributeRouteLoader::class);
+            $attributeLoader->scanDirectory($this->basePath . '/app/Controllers');
+        }
+
+        // Cache routes for consistent behavior across environments. The cache is an
+        // optimisation: failing to write it (e.g. a read-only storage dir) must not stop the app.
+        if ((bool) env('ROUTE_CACHE', true)) {
+            try {
+                $container->get(\Glueful\Routing\RouteCache::class)->save($router);
+            } catch (\Throwable $e) {
+                error_log("Route cache write failed: " . $e->getMessage());
             }
-
-            // Cache routes for consistent behavior across environments
-            if ((bool) env('ROUTE_CACHE', true)) {
-                $cache = $container->get(\Glueful\Routing\RouteCache::class);
-                $cache->save($router);
-            }
-        } catch (\Throwable $e) {
-            // Log but don't fail the boot process
-            error_log("HTTP layer initialization failed: " . $e->getMessage());
         }
     }
 
@@ -507,12 +508,10 @@ class Framework
      */
     private function initializeAuth(): void
     {
-        try {
-            if ($this->container !== null && $this->container->has(\Glueful\Auth\AuthBootstrap::class)) {
-                $this->container->get(\Glueful\Auth\AuthBootstrap::class)->initialize();
-            }
-        } catch (\Throwable $e) {
-            error_log("Auth initialization failed: " . $e->getMessage());
+        // Fail-fast: a misconfigured auth provider must stop the boot, not leave the app
+        // running with authentication half set up.
+        if ($this->container !== null && $this->container->has(\Glueful\Auth\AuthBootstrap::class)) {
+            $this->container->get(\Glueful\Auth\AuthBootstrap::class)->initialize();
         }
     }
 
@@ -559,25 +558,20 @@ class Framework
         /** @var \Glueful\Extensions\ExtensionManager $extensions */
         $extensions = $this->requireContainer()->get(\Glueful\Extensions\ExtensionManager::class);
 
-        try {
-            // Discover providers before catalog build so the provider list is populated.
-            $extensions->discover();
-        } catch (\Throwable $e) {
-            error_log("Extensions discovery failed: " . $e->getMessage());
-        }
+        // Fail-fast throughout: a provider that fails to load, register or boot stops the app.
+        // Swallowing it left every later provider unbooted (missing routes, menus, listeners)
+        // with only an error_log line to show for it.
 
-        // Fail-fast: catalog build must NOT be swallowed. Collisions / dangling grants
-        // are configuration bugs that should stop the app, not be logged and ignored.
+        // Discover providers before catalog build so the provider list is populated.
+        $extensions->discover();
+
+        // Collisions / dangling grants are configuration bugs that should stop the app.
         $extensions->aggregatePermissionCatalog();
 
         // Register provider-contributed Gate voters / resource policies onto the shared services.
         $extensions->registerProviderGateExtensions();
 
-        try {
-            $extensions->boot();
-        } catch (\Throwable $e) {
-            error_log("Extensions boot failed: " . $e->getMessage());
-        }
+        $extensions->boot();
     }
 
     /**

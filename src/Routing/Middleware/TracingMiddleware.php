@@ -56,8 +56,11 @@ final class TracingMiddleware implements RouteMiddleware
                 $span->setAttribute('http.status_code', $resp->getStatusCode());
             }
 
-            if (isset($_SESSION['user_uuid'])) {
-                $span->setAttribute('enduser.id', $_SESSION['user_uuid']);
+            // The authenticated principal, as the auth middleware recorded it on this request
+            // (never process-wide session state, which a long-running worker shares across requests).
+            $userUuid = $request->attributes->get('auth.user.uuid');
+            if (is_string($userUuid) && $userUuid !== '') {
+                $span->setAttribute('enduser.id', $userUuid);
             }
 
             return $resp;
