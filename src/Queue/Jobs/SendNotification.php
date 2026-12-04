@@ -6,6 +6,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Notifications\Exceptions\NotificationContextRequiredException;
 use Glueful\Queue\Job;
 use Glueful\Http\Exceptions\Domain\BusinessLogicException;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Send Notification Job
@@ -153,12 +154,11 @@ class SendNotification extends Job
     {
         $data = $this->getData();
 
-        error_log(sprintf(
-            "Failed to send %s notification to %s: %s",
-            $data['type'] ?? 'unknown',
-            $data['recipient'] ?? 'unknown',
-            $exception->getMessage()
-        ));
+        FrameworkLogger::for($this->context)->error('Failed to send notification', [
+            'type' => $data['type'] ?? 'unknown',
+            'recipient' => $data['recipient'] ?? 'unknown',
+            'error' => $exception->getMessage(),
+        ]);
 
         // Log failed notification
         $this->logNotificationResult(
@@ -321,9 +321,9 @@ class SendNotification extends Job
 
         // Log to appropriate destination
         if ($success) {
-            error_log("Notification sent successfully: " . json_encode($logData));
+            FrameworkLogger::for($this->context)->info('Notification sent successfully', $logData);
         } else {
-            error_log("Notification failed: " . json_encode($logData));
+            FrameworkLogger::for($this->context)->warning('Notification failed', $logData);
         }
     }
 
@@ -341,15 +341,15 @@ class SendNotification extends Job
             return;
         }
 
-        try {
-            $fallbackData = $data['fallback'];
-            $fallbackData['original_error'] = $exception->getMessage();
-
-            // Note: In a real implementation, you'd queue this through the queue manager
-            error_log("Fallback notification queued: " . json_encode($fallbackData));
-        } catch (\Exception $e) {
-            error_log("Fallback notification also failed: " . $e->getMessage());
-        }
+        // Fallback delivery is not implemented. This used to log "Fallback notification queued"
+        // while nothing was queued; say what actually happened instead.
+        FrameworkLogger::for($this->context)->warning(
+            'Fallback notification not sent: fallback delivery is not implemented',
+            [
+                'fallback_keys' => is_array($data['fallback']) ? array_keys($data['fallback']) : [],
+                'original_error' => $exception->getMessage(),
+            ]
+        );
     }
 
     /**

@@ -13,6 +13,7 @@ use Glueful\Uploader\Storage\FlysystemStorage;
 use Glueful\Validation\ValidationException;
 use Glueful\Storage\StorageManager;
 use Glueful\Storage\Support\UrlGenerator;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Handles file uploads with validation, storage, and metadata tracking
@@ -93,7 +94,7 @@ final class FileUploader
         } catch (ValidationException $e) {
             return ['error' => $e->getMessage(), 'code' => 400];
         } catch (UploadException $e) {
-            error_log("Upload error: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->error('Upload error', ['error' => $e->getMessage()]);
             return ['error' => 'Upload failed', 'code' => 500];
         }
     }

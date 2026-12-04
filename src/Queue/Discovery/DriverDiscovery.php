@@ -3,6 +3,7 @@
 namespace Glueful\Queue\Discovery;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\Contracts\QueueDriverInterface;
 
 /**
@@ -167,7 +168,10 @@ class DriverDiscovery
                 'reflection' => $reflection
             ];
         } catch (\Exception $e) {
-            error_log("Failed to analyze driver {$className}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning(
+                'Failed to analyze queue driver',
+                ['class' => $className, 'error' => $e->getMessage()]
+            );
             return null;
         }
     }

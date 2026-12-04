@@ -134,7 +134,7 @@ final class SqliteSqlScannerTest extends TestCase
     public function enumRewriteRenamesOnlyTheColumn(): void
     {
         $this->assertSame(
-            '"state" IN (\'a\', \'status\')',
+            '`state` IN (\'a\', \'status\')',
             $this->scanner->rewriteEnumCheckColumn('"status" IN (\'a\', \'status\')', 'status', 'state')
         );
     }

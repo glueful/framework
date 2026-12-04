@@ -6,10 +6,13 @@ namespace Glueful\Tests\Integration\Database\ORM;
 
 use Glueful\Application;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Container\Container;
 use Glueful\Database\ORM\Model;
 use Glueful\Database\ORM\Exceptions\LazyLoadingViolationException;
 use Glueful\Framework;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use Glueful\Tests\Support\Traits\ResetsLazyLoading;
 
 class IntUser extends Model
@@ -129,17 +132,12 @@ class LazyLoadingDetectionTest extends TestCase
     {
         Model::preventLazyLoading('warn');
 
-        $tmp = tempnam(sys_get_temp_dir(), 'glueful-n1-');
-        $prev = ini_set('error_log', $tmp);
-        try {
+        $log = $this->captureLog(function (): void {
             $users = IntUser::query($this->context)->get();
             $users[0]->posts;
+        });
 
-            $this->assertStringContainsString('[GLUEFUL-N+1]', file_get_contents($tmp));
-        } finally {
-            ini_set('error_log', $prev);
-            @unlink($tmp);
-        }
+        $this->assertStringContainsString('[GLUEFUL-N+1]', $log);
     }
 
     public function testHydratedCollectionIsTaggedAsLoadedFromCollection(): void
@@ -158,21 +156,44 @@ class LazyLoadingDetectionTest extends TestCase
         \Glueful\Database\DevelopmentQueryMonitor::reset();
         Model::preventLazyLoading('warn');
 
-        $tmp = tempnam(sys_get_temp_dir(), 'glueful-n1-');
-        $prev = ini_set('error_log', $tmp);
-        try {
+        $log = $this->captureLog(function (): void {
             $users = IntUser::query($this->context)->get();
             // Lazy-load — triggers our detector and potentially the SQL one
             $users[0]->posts;
+        });
 
-            $log = file_get_contents($tmp);
-            $this->assertStringContainsString('[GLUEFUL-N+1]', $log);
-            // The existing monitor uses different prefixes; we just verify
-            // no fatal interaction by getting here without an exception.
+        $this->assertStringContainsString('[GLUEFUL-N+1]', $log);
+        // The existing monitor uses different prefixes; we just verify
+        // no fatal interaction by getting here without an exception.
+    }
+
+    /**
+     * Run $work with a capturing PSR-3 logger bound in the container (the lazy-load warning goes
+     * through the application logger) and return every message it logged.
+     */
+    private function captureLog(callable $work): string
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<string> */
+            public array $lines = [];
+
+            /** @param array<mixed> $context */
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->lines[] = "[{$level}] {$message}";
+            }
+        };
+
+        $container = $this->app->getContainer();
+        self::assertInstanceOf(Container::class, $container);
+        $this->context->setContainer($container->with([LoggerInterface::class => $logger]));
+        try {
+            $work();
         } finally {
-            ini_set('error_log', $prev);
-            @unlink($tmp);
+            $this->context->setContainer($container);
         }
+
+        return implode("\n", $logger->lines);
     }
 
     private function bootFramework(): void

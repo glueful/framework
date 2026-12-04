@@ -8,6 +8,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Auth\UserIdentity;
 use Glueful\Auth\TokenManager;
 use Glueful\Auth\SessionCacheManager;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Request User Context
@@ -165,7 +166,9 @@ class RequestUserContext
             }
         } catch (\Exception $e) {
             // Log authentication error but don't throw
-            error_log("RequestUserContext initialization failed: " . $e->getMessage());
+            FrameworkLogger::for(self::$context)->warning('RequestUserContext initialization failed', [
+                'error' => $e->getMessage(),
+            ]);
             $this->isAuthenticated = false;
         }
 
@@ -400,7 +403,9 @@ class RequestUserContext
             );
         } catch (\Throwable $e) {
             // Log error but don't throw - fail securely
-            error_log("RequestUserContext permission fallback failed: " . $e->getMessage());
+            FrameworkLogger::for(self::$context)->warning('RequestUserContext permission fallback failed', [
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }
@@ -626,7 +631,9 @@ class RequestUserContext
             }
             return $identity;
         } catch (\Exception $e) {
-            error_log("Failed to build user from token: " . $e->getMessage());
+            FrameworkLogger::for(self::$context)->warning('Failed to build user from token', [
+                'error' => $e->getMessage(),
+            ]);
             return null;
         }
     }

@@ -11,6 +11,7 @@ use Glueful\Helpers\CacheHelper;
 use Glueful\Http\RequestContext;
 use Glueful\Auth\Interfaces\AuthenticationProviderInterface;
 use Glueful\Auth\Interfaces\SessionStoreInterface;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Token Management System
@@ -749,7 +750,7 @@ class TokenManager
         }
 
         if (env('APP_ENV', 'production') !== 'production') {
-            error_log('Deprecated: token passed via query string');
+            FrameworkLogger::for($this->context)->notice('Deprecated: token passed via query string');
         }
 
         return $requestContext->getQueryParam('token');

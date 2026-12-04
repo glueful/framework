@@ -10,6 +10,8 @@ use Glueful\Database\Schema\Interfaces\SqlGeneratorInterface;
 use Glueful\Database\Schema\Sqlite\SqliteAlterationPlan;
 use Glueful\Database\Schema\Sqlite\SQLiteTableRebuilder;
 use Glueful\Database\Connection;
+use Glueful\Logging\FrameworkLogger;
+use Psr\Log\LoggerInterface;
 
 /**
  * Concrete Schema Builder Implementation
@@ -211,6 +213,11 @@ class SchemaBuilder implements SchemaBuilderInterface
         return $this;
     }
 
+    private function logger(): LoggerInterface
+    {
+        return FrameworkLogger::for($this->connection->getContext());
+    }
+
     /**
      * Execute all pending operations within a transaction
      *
@@ -229,7 +236,7 @@ class SchemaBuilder implements SchemaBuilderInterface
             // Execute the callback - operations will be executed immediately
             $callback($this);
         } catch (\Exception $e) {
-            error_log("SchemaBuilder Callback failed: " . $e->getMessage());
+            $this->logger()->error('SchemaBuilder callback failed', ['error' => $e->getMessage()]);
             $this->reset();
             throw new \RuntimeException("Schema operation failed: {$e->getMessage()}", 0, $e);
         }
@@ -268,10 +275,11 @@ class SchemaBuilder implements SchemaBuilderInterface
             return $results;
         } catch (\Exception $e) {
             // Log which operations were executed for debugging
-            error_log("Schema execution failed after executing " . count($executed) . " operations");
-            foreach ($executed as $index => $sql) {
-                error_log("Executed [{$index}]: {$sql}");
-            }
+            $this->logger()->error('Schema execution failed', [
+                'executed_count' => count($executed),
+                'executed' => $executed,
+                'error' => $e->getMessage(),
+            ]);
 
             throw new \RuntimeException(
                 "Schema execution failed on operation " . (count($executed) + 1) . ": {$e->getMessage()}",
@@ -576,7 +584,7 @@ class SchemaBuilder implements SchemaBuilderInterface
             $result = $stmt->fetch(\PDO::FETCH_ASSOC);
             return (int) ($result['size'] ?? 0);
         } catch (\Exception $e) {
-            error_log("Failed to get table size for {$table}: " . $e->getMessage());
+            $this->logger()->warning('Failed to get table size', ['table' => $table, 'error' => $e->getMessage()]);
             return 0;
         }
     }
@@ -598,7 +606,7 @@ class SchemaBuilder implements SchemaBuilderInterface
             $result = $stmt->fetch(\PDO::FETCH_ASSOC);
             return (int) ($result['count'] ?? 0);
         } catch (\Exception $e) {
-            error_log("Failed to get row count for {$table}: " . $e->getMessage());
+            $this->logger()->warning('Failed to get row count', ['table' => $table, 'error' => $e->getMessage()]);
             return 0;
         }
     }
@@ -711,7 +719,10 @@ class SchemaBuilder implements SchemaBuilderInterface
             return true;
         } catch (\Exception $e) {
             $this->reset();
-            error_log("Failed to drop index: " . $e->getMessage());
+            $this->logger()->warning(
+                'Failed to drop index',
+                ['table' => $table, 'index' => $index, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -763,7 +774,10 @@ class SchemaBuilder implements SchemaBuilderInterface
             return true;
         } catch (\Exception $e) {
             $this->reset();
-            error_log("Failed to drop foreign key: " . $e->getMessage());
+            $this->logger()->warning(
+                'Failed to drop foreign key',
+                ['table' => $table, 'constraint' => $constraint, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }

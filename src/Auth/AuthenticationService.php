@@ -15,6 +15,7 @@ use Glueful\DTOs\{PasswordDTO};
 use Symfony\Component\HttpFoundation\Request;
 use Glueful\Auth\Interfaces\SessionStoreInterface;
 use Glueful\Auth\Traits\ResolvesSessionStore;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Authentication Service
@@ -403,7 +404,7 @@ class AuthenticationService
         }
 
         if (env('APP_ENV', 'production') !== 'production') {
-            error_log('Deprecated: token passed via query string');
+            FrameworkLogger::for($context)->notice('Deprecated: token passed via query string');
         }
 
         return $request->query->get('token');

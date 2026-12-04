@@ -13,6 +13,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
 use Glueful\Notifications\Contracts\NotificationStoreInterface;
 use Glueful\Repository\Concerns\QueryFilterTrait;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Notification Repository
@@ -922,9 +923,12 @@ class NotificationRepository extends BaseRepository implements NotificationStore
         $count = count($notifications);
         $notificationIds = array_column($notifications, 'uuid');
 
-        error_log("Bulk notification {$action}: User {$userId} performed {$action} on {$count} notifications: " .
-                  implode(', ', array_slice($notificationIds, 0, 10)) .
-                  ($count > 10 ? ' and ' . ($count - 10) . ' more...' : ''));
+        FrameworkLogger::for($this->context)->info('Bulk notification update', [
+            'action' => $action,
+            'user_id' => $userId,
+            'count' => $count,
+            'notification_ids' => array_slice($notificationIds, 0, 10),
+        ]);
 
         // In a production system, you might want to:
         // 1. Insert into an audit_logs table

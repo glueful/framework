@@ -29,25 +29,31 @@ class SQLiteDriver implements DatabaseDriver
      * - Prevents SQL injection
      *
      * @param  string $identifier Column or table name
-     * @return string Double-quote wrapped identifier
+     * Backticks, not double quotes: SQLite treats a double-quoted name that matches no column
+     * as a string literal, so a misspelled column would silently become a constant instead of
+     * failing with "no such column". A backtick-quoted name is always an identifier.
+     *
+     * @return string Backtick-wrapped identifier
      */
     public function wrapIdentifier(string $identifier): string
     {
         // Handle table aliases: "table AS alias" or "table alias"
         if (preg_match('/^(.+?)\s+(?:AS\s+)?([a-zA-Z_][a-zA-Z0-9_]*)$/i', $identifier, $matches) === 1) {
-            $tableName = trim($matches[1]);
-            $alias = $matches[2];
-            return "\"$tableName\" AS \"$alias\"";
+            return self::quote(trim($matches[1])) . ' AS ' . self::quote($matches[2]);
         }
 
-        // Handle qualified column names: "alias.column" or "table.column"
-        // Convert f.created_at to "f"."created_at"
+        // Handle qualified column names: f.created_at becomes `f`.`created_at`
         if (str_contains($identifier, '.') && !str_contains($identifier, ' ')) {
-            $parts = explode('.', $identifier);
-            return implode('.', array_map(fn($part) => "\"$part\"", $parts));
+            return implode('.', array_map(self::quote(...), explode('.', $identifier)));
         }
 
-        return "\"$identifier\"";
+        return self::quote($identifier);
+    }
+
+    /** Backtick-quote one name, doubling any embedded backtick so it cannot end the quoting. */
+    public static function quote(string $name): string
+    {
+        return '`' . str_replace('`', '``', $name) . '`';
     }
 
     /**
@@ -87,7 +93,10 @@ class SQLiteDriver implements DatabaseDriver
     {
         $cols = implode(", ", array_map([$this, 'wrapIdentifier'], $columns));
         $placeholders = implode(", ", array_fill(0, count($columns), "?"));
-        $updates = implode(", ", array_map(fn($col) => "\"$col\" = EXCLUDED.\"$col\"", $updateColumns));
+        $updates = implode(", ", array_map(
+            fn($col) => self::quote($col) . ' = EXCLUDED.' . self::quote($col),
+            $updateColumns
+        ));
 
         return "INSERT INTO {$this->wrapIdentifier($table)} ($cols) VALUES ($placeholders)" .
                " ON CONFLICT(id) DO UPDATE SET $updates";

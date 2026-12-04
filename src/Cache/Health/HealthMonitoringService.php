@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Cache\Health;
 
 use Glueful\Cache\Nodes\CacheNodeManager;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Health Monitoring Service
@@ -176,8 +177,10 @@ class HealthMonitoringService
         $this->failoverManager->subscribe('node.failure', function ($data) {
             // Log failure
             if (isset($this->config['logging']) && ($this->config['logging']['enabled'] ?? false) === true) {
-                // In a real implementation, use a proper logger
-                error_log("Cache node failure: Node {$data['node_id']} - {$data['reason']}");
+                FrameworkLogger::for(null)->warning(
+                    'Cache node failure',
+                    ['node' => $data['node_id'] ?? null, 'reason' => $data['reason'] ?? null]
+                );
             }
         });
 
@@ -185,8 +188,7 @@ class HealthMonitoringService
         $this->failoverManager->subscribe('node.recovery', function ($data) {
             // Log recovery
             if (isset($this->config['logging']) && ($this->config['logging']['enabled'] ?? false) === true) {
-                // In a real implementation, use a proper logger
-                error_log("Cache node recovery: Node {$data['node_id']} has recovered");
+                FrameworkLogger::for(null)->info('Cache node recovered', ['node' => $data['node_id'] ?? null]);
             }
         });
 
@@ -194,9 +196,10 @@ class HealthMonitoringService
         $this->recoveryManager->subscribe('recovery.completed', function ($data) {
             // Log recovery completion
             if (isset($this->config['logging']) && ($this->config['logging']['enabled'] ?? false) === true) {
-                // In a real implementation, use a proper logger
-                error_log("Cache node recovery completed: Node {$data['node_id']} synchronized 
-                {$data['synchronized_keys']} keys");
+                FrameworkLogger::for(null)->info('Cache node recovery completed', [
+                    'node' => $data['node_id'] ?? null,
+                    'synchronized_keys' => $data['synchronized_keys'] ?? null,
+                ]);
             }
         });
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Database;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Development Query Monitor
@@ -197,7 +198,10 @@ class DevelopmentQueryMonitor
             substr($logEntry['sql'], 0, 100) . (strlen($logEntry['sql']) > 100 ? '...' : '')
         );
 
-        error_log($message);
+        FrameworkLogger::for(self::$context)->warning('Slow query detected', [
+            'execution_time_s' => round($logEntry['execution_time'], 3),
+            'sql' => $logEntry['sql'],
+        ]);
 
         // Display in browser console if possible (only for non-API requests)
         if (!headers_sent() && (bool) env('SHOW_QUERY_WARNINGS', true) && !self::isApiRequest()) {
@@ -226,7 +230,12 @@ class DevelopmentQueryMonitor
             $timeSpan
         );
 
-        error_log($message);
+        $logger = FrameworkLogger::for(self::$context);
+        $logger->warning('Potential N+1 query', [
+            'pattern' => $pattern,
+            'count' => $count,
+            'time_span_s' => round($timeSpan, 3),
+        ]);
 
         // Display warning (only for non-API requests)
         if (!headers_sent() && (bool) env('SHOW_QUERY_WARNINGS', true) && !self::isApiRequest()) {
@@ -236,7 +245,7 @@ class DevelopmentQueryMonitor
         // Suggest optimization
         $suggestion = self::generateOptimizationSuggestion($pattern, $patternData);
         if ($suggestion !== null) {
-            error_log("OPTIMIZATION SUGGESTION: $suggestion");
+            $logger->info('Query optimization suggestion', ['pattern' => $pattern, 'suggestion' => $suggestion]);
             if (!headers_sent() && (bool) env('SHOW_QUERY_WARNINGS', true) && !self::isApiRequest()) {
                 echo "<script>console.info(" . json_encode("💡 " . $suggestion) . ");</script>";
             }
@@ -265,7 +274,7 @@ class DevelopmentQueryMonitor
         ];
 
         // Log summary
-        error_log("QUERY SUMMARY: " . json_encode($summary));
+        FrameworkLogger::for(self::$context)->info('Query summary', $summary);
 
         // Log duplicate query details if any found
         if ($stats['duplicate_queries'] > 0) {
@@ -498,6 +507,7 @@ class DevelopmentQueryMonitor
      */
     private static function logDuplicateQueries(): void
     {
+        $logger = FrameworkLogger::for(self::$context);
         $hashes = [];
         foreach (self::$queryLog as $query) {
             $hash = $query['hash'];
@@ -508,12 +518,9 @@ class DevelopmentQueryMonitor
         }
         foreach ($hashes as $hash => $queries) {
             if (count($queries) > 1) {
-                $sql = $queries[0]['sql'];
-                $params = $queries[0]['params'];
-                $message = "DUPLICATE QUERY: " . $sql . " | Params: " . json_encode($params) .
-                          " | Count: " . count($queries);
-                error_log($message);
-                // Log backtraces to identify source
+                // Bound parameter values are deliberately not logged
+                $instances = [];
+                // Collect backtraces to identify source
                 foreach ($queries as $i => $query) {
                     $backtrace = $query['backtrace'];
                     if (count($backtrace) > 0) {
@@ -525,10 +532,15 @@ class DevelopmentQueryMonitor
                             },
                             array_slice($backtrace, 0, 3)
                         );
-                        $trace = "  Instance " . ($i + 1) . ": " . implode(' -> ', $traceItems);
-                        error_log($trace);
+                        $instances['instance_' . ($i + 1)] = implode(' -> ', $traceItems);
                     }
                 }
+                $logger->warning('Duplicate query', [
+                    'sql' => $queries[0]['sql'],
+                    'param_count' => count($queries[0]['params']),
+                    'count' => count($queries),
+                    'instances' => $instances,
+                ]);
             }
         }
     }

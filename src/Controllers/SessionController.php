@@ -15,6 +15,7 @@ use Glueful\Routing\Attributes\ApiResponse as ApiResponseAttribute;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Cookie-transport session endpoints.
@@ -101,7 +102,7 @@ final class SessionController
         if (!$result->revoked) {
             // Cookies are cleared, but the server session may still be live and a copied token
             // still usable — that is not a successful logout and must not be reported as one.
-            error_log('Session logout: server-side revocation failed; cookies cleared.');
+            FrameworkLogger::for(null)->error('Session logout: server-side revocation failed; cookies cleared.');
 
             return $this->issuer->clear(
                 new JsonResponse(['success' => false, 'message' => 'Logout incomplete.'], 500)

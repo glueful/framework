@@ -7,6 +7,7 @@ namespace Glueful\Auth;
 use Symfony\Component\HttpFoundation\Request;
 use Glueful\Auth\Interfaces\AuthenticationProviderInterface;
 use Glueful\Support\SensitiveParamRedactor;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Authentication Manager
@@ -178,7 +179,7 @@ class AuthenticationManager
         // Extract user UUID for permission checking
         $userUuid = $userData['uuid'] ?? null;
         if ($userUuid === null || $userUuid === '') {
-            error_log('AuthenticationManager::isAdmin: No user UUID found in user data');
+            FrameworkLogger::for(null)->warning('AuthenticationManager::isAdmin: No user UUID found in user data');
             return false;
         }
 
@@ -200,8 +201,11 @@ class AuthenticationManager
             return $hasPermission;
         } catch (\Exception $e) {
             // Log error and deny access on any permission system failure
-            error_log('AuthenticationManager::isAdmin: Exception occurred: ' . $e->getMessage());
-            error_log('AuthenticationManager::isAdmin: Stack trace: ' . $e->getTraceAsString());
+            FrameworkLogger::for(null)->warning('AuthenticationManager::isAdmin: Exception occurred', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
 
             $logCallable = ['\\Glueful\\Logging\\Logger', 'error'];
             if (is_callable($logCallable)) {

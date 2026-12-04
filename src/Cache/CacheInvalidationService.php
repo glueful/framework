@@ -3,6 +3,7 @@
 namespace Glueful\Cache;
 
 use Glueful\Helpers\CacheHelper;
+use Glueful\Logging\FrameworkLogger;
 
 class CacheInvalidationService
 {
@@ -185,7 +186,10 @@ class CacheInvalidationService
                                     $results['invalidated_keys'][] = $key;
                                     self::$stats['keys_invalidated']++;
                                 } catch (\Exception $e) {
-                                    error_log("Cache delete failed for key '{$key}': " . $e->getMessage());
+                                    FrameworkLogger::for(null)->warning(
+                                        'Cache delete failed',
+                                        ['key' => $key, 'error' => $e->getMessage()]
+                                    );
                                     $results['errors'][] = "Failed to delete key '$key': " . $e->getMessage();
                                     self::$stats['errors']++;
                                 }
@@ -268,7 +272,10 @@ class CacheInvalidationService
         try {
             self::invalidateByEvent($event, $data);
         } catch (\Exception $e) {
-            error_log("Cache invalidation failed for event '$event': " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Cache invalidation failed for event',
+                ['event' => $event, 'error' => $e->getMessage()]
+            );
         }
     }
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Glueful\Database\Schema\Sqlite;
 
+use Glueful\Database\Driver\SQLiteDriver;
+
 /**
  * Character-level scanner for SQLite DDL/SQL text.
  *
@@ -81,7 +83,7 @@ final class SqliteSqlScanner
             // `backtick identifier`
             if ($char === '`') {
                 $end = $this->consumeQuoted($sql, $i, '`');
-                $tokens[] = ['ident', strtolower(substr($sql, $i + 1, $end - $i - 2))];
+                $tokens[] = ['ident', strtolower(str_replace('``', '`', substr($sql, $i + 1, $end - $i - 2)))];
                 $i = $end;
                 continue;
             }
@@ -495,7 +497,7 @@ final class SqliteSqlScanner
      */
     public function rewriteEnumCheckColumn(string $expression, string $from, string $to): string
     {
-        $quoted = '"' . str_replace('"', '""', $to) . '"';
+        $quoted = SQLiteDriver::quote($to);
         $pattern = '/^\s*(?:"' . preg_quote($from, '/') . '"|`' . preg_quote($from, '/') . '`|\['
             . preg_quote($from, '/') . '\]|' . preg_quote($from, '/') . ')/i';
         $result = preg_replace($pattern, $quoted, $expression, 1);

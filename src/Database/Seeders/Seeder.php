@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Database\Seeders;
 
+use Glueful\Database\Driver\SQLiteDriver;
 use Glueful\Database\Connection;
 use Psr\Container\ContainerInterface;
 
@@ -158,8 +159,8 @@ abstract class Seeder
             $pdo->exec("TRUNCATE TABLE `{$table}`");
             $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
         } elseif ($driverName === 'sqlite') {
-            $pdo->exec("DELETE FROM \"{$table}\"");
-            $pdo->exec("DELETE FROM sqlite_sequence WHERE name='{$table}'");
+            $pdo->exec('DELETE FROM ' . SQLiteDriver::quote($table));
+            $pdo->prepare('DELETE FROM sqlite_sequence WHERE name = ?')->execute([$table]);
         } elseif ($driverName === 'pgsql') {
             $pdo->exec("TRUNCATE TABLE \"{$table}\" RESTART IDENTITY CASCADE");
         } else {

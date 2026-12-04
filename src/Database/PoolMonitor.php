@@ -6,6 +6,7 @@ namespace Glueful\Database;
 
 use Glueful\Database\Connection;
 use Glueful\Database\ConnectionPoolManager;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * PoolMonitor
@@ -137,38 +138,35 @@ class PoolMonitor
      */
     public static function logPoolStats(bool $includeDetails = false): void
     {
+        $logger = FrameworkLogger::for(null);
         $metrics = self::getMetrics($includeDetails);
 
         foreach ($metrics as $pool => $stats) {
-            $logMessage = sprintf(
-                "Pool[%s]: Active=%d, Idle=%d, Total=%d, Util=%.1f%%, Success=%.1f%%, Efficiency=%.2f",
-                $pool,
-                $stats['active_connections'],
-                $stats['idle_connections'],
-                $stats['total_connections'],
-                $stats['utilization_percent'],
-                $stats['success_rate'],
-                $stats['pool_efficiency']
-            );
+            $context = [
+                'pool' => $pool,
+                'active' => $stats['active_connections'],
+                'idle' => $stats['idle_connections'],
+                'total' => $stats['total_connections'],
+                'utilization_percent' => round($stats['utilization_percent'], 1),
+                'success_rate' => round($stats['success_rate'], 1),
+                'efficiency' => round($stats['pool_efficiency'], 2),
+            ];
 
             if ($includeDetails && count($stats['alerts']) > 0) {
-                $logMessage .= sprintf(" [ALERTS: %s]", implode(', ', $stats['alerts']));
+                $context['alerts'] = $stats['alerts'];
             }
 
-            error_log($logMessage);
+            $logger->info('Pool stats', $context);
         }
 
         // Log aggregate metrics
         $aggregate = self::getAggregateMetrics();
-        error_log(
-            sprintf(
-                "Pool Summary: %d pools, %d total connections, %.1f%% overall success rate, %d healthy pools",
-                $aggregate['total_pools'],
-                $aggregate['total_active_connections'] + $aggregate['total_idle_connections'],
-                $aggregate['overall_success_rate'],
-                $aggregate['healthy_pools']
-            )
-        );
+        $logger->info('Pool summary', [
+            'pools' => $aggregate['total_pools'],
+            'total_connections' => $aggregate['total_active_connections'] + $aggregate['total_idle_connections'],
+            'overall_success_rate' => round($aggregate['overall_success_rate'], 1),
+            'healthy_pools' => $aggregate['healthy_pools'],
+        ]);
     }
 
     /**

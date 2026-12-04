@@ -10,6 +10,7 @@ use Glueful\Database\Driver\PostgreSQLDriver;
 use Glueful\Database\Driver\SQLiteDriver;
 use Glueful\Database\Driver\DatabaseDriver;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * ConnectionPoolManager
@@ -100,7 +101,8 @@ class ConnectionPoolManager
                 $password,
                 $options,
                 $driver,
-                $dbConfig
+                $dbConfig,
+                FrameworkLogger::for($this->context)
             );
         }
 
@@ -185,7 +187,10 @@ class ConnectionPoolManager
                 $pool->shutdown();
             } catch (\Exception $e) {
                 // Log but don't throw during shutdown
-                error_log('Error shutting down connection pool: ' . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning(
+                    'Error shutting down connection pool',
+                    ['error' => $e->getMessage()]
+                );
             }
         }
 

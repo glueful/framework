@@ -7,6 +7,7 @@ namespace Glueful\Auth;
 use Glueful\Auth\Interfaces\AuthenticationProviderInterface;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Http\RequestUserContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Authentication Bootstrapper
@@ -96,7 +97,10 @@ class AuthBootstrap
                 }
             } catch (\Throwable $e) {
                 // Log error and continue with other providers
-                error_log("Failed to register authentication provider '{$name}': " . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning('Failed to register authentication provider', [
+                    'provider' => $name,
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
     }

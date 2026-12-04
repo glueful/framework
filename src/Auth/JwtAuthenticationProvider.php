@@ -9,6 +9,7 @@ use Glueful\Auth\Interfaces\AuthenticationProviderInterface;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Auth\Traits\ResolvesSessionStore;
 use Glueful\Http\RequestContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * JWT Authentication Provider
@@ -233,7 +234,7 @@ class JwtAuthenticationProvider implements AuthenticationProviderInterface
         }
 
         if (env('APP_ENV', 'production') !== 'production') {
-            error_log('Deprecated: token passed via query string');
+            FrameworkLogger::for($this->context)->notice('Deprecated: token passed via query string');
         }
 
         return $requestContext->getQueryParam('token');
@@ -257,7 +258,9 @@ class JwtAuthenticationProvider implements AuthenticationProviderInterface
             $this->lastError = 'Token generation error: ' . $e->getMessage();
             // Empty tokens make the login fail (TokenManager::tokensAreUsable); say why somewhere
             // an operator will look, or a misconfigured JWT key surfaces only as a failed login.
-            error_log('[Auth] Token generation failed: ' . $e->getMessage());
+            FrameworkLogger::for($this->context)->error('[Auth] Token generation failed', [
+                'error' => $e->getMessage(),
+            ]);
             return [
                 'access_token' => '',
                 'refresh_token' => '',

@@ -8,6 +8,7 @@ use Glueful\Auth\Contracts\UserProviderInterface;
 use Glueful\Auth\Interfaces\SessionStoreInterface;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Helpers\CacheHelper;
+use Glueful\Logging\FrameworkLogger;
 
 class RefreshService
 {
@@ -192,6 +193,11 @@ class RefreshService
     {
         $context['event'] = $event;
         $context['component'] = 'auth.refresh';
-        error_log('[AuthRefresh] ' . json_encode($context, JSON_UNESCAPED_SLASHES));
+        $logger = FrameworkLogger::for($this->context);
+        if ($event === 'refresh_failed') {
+            $logger->warning('[AuthRefresh] Token refresh failed', $context);
+        } else {
+            $logger->info('[AuthRefresh] Token refresh event', $context);
+        }
     }
 }

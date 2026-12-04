@@ -137,18 +137,46 @@ class SchedulerCommand extends BaseCommand
             if ($dryRun === true) {
                 $this->showJobsToRun(true);
             } else {
-                $this->scheduler->runAllJobs();
-                $this->io->success('All jobs executed (forced)');
+                return $this->reportResults($this->scheduler->runAllJobs(), 'All jobs executed (forced)');
             }
         } else {
             if ($dryRun === true) {
                 $this->showJobsToRun(false);
             } else {
-                $this->scheduler->runDueJobs();
-                $this->io->success('Scheduled tasks completed');
+                return $this->reportResults($this->scheduler->runDueJobs(), 'Scheduled tasks completed');
             }
         }
 
+        return self::SUCCESS;
+    }
+
+    /**
+     * Print one line per job and fail the command when any job failed, so cron and CI see it.
+     *
+     * @param list<array{job: string, ok: bool, error: string|null}> $results
+     */
+    private function reportResults(array $results, string $successMessage): int
+    {
+        $failed = 0;
+        foreach ($results as $result) {
+            if ($result['ok']) {
+                $this->io->text("  ✓ {$result['job']}");
+            } else {
+                $failed++;
+                $this->io->text("  ✗ {$result['job']}: {$result['error']}");
+            }
+        }
+
+        if ($results === []) {
+            $this->io->text('No jobs were due.');
+        }
+
+        if ($failed > 0) {
+            $this->io->error(sprintf('%d of %d job(s) failed', $failed, count($results)));
+            return self::FAILURE;
+        }
+
+        $this->io->success($successMessage);
         return self::SUCCESS;
     }
 
@@ -193,7 +221,11 @@ class SchedulerCommand extends BaseCommand
 
                 $this->io->text(sprintf('[%s] Checking for due jobs...', date('H:i:s')));
 
-                $this->scheduler->runDueJobs();
+                foreach ($this->scheduler->runDueJobs() as $result) {
+                    $this->io->text($result['ok']
+                        ? "  ✓ {$result['job']}"
+                        : "  ✗ {$result['job']}: {$result['error']}");
+                }
                 $this->io->text('Scheduler run completed');
 
                 $runCount++;

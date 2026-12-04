@@ -9,6 +9,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Security Revoke Tokens Command
@@ -200,10 +201,12 @@ class RevokeTokensCommand extends BaseSecurityCommand
             }
 
             // Step 4: Log the bulk revocation event
-            $logMessage = "Security: Bulk token revocation - Total: {$totalSessions}, " .
-                         "Revoked: {$revokedCount}, Failed: {$failedCount}, " .
-                         "Reason: " . ($reason ?? 'emergency_security_procedure');
-            error_log($logMessage);
+            FrameworkLogger::for($this->getContext())->notice('Security: Bulk token revocation', [
+                'total' => $totalSessions,
+                'revoked' => $revokedCount,
+                'failed' => $failedCount,
+                'reason' => $reason ?? 'emergency_security_procedure',
+            ]);
 
             // Step 5: Display results
             $this->line('');

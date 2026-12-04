@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Cache\Nodes;
 
+use Glueful\Logging\FrameworkLogger;
 use Redis;
 
 /**
@@ -50,7 +51,10 @@ class RedisNode extends CacheNode
             $connected = $this->redis->connect($host, $port, $timeout);
 
             if (!$connected) {
-                error_log("Failed to connect to Redis node {$this->id} at {$host}:{$port}");
+                FrameworkLogger::for(null)->warning(
+                    'Failed to connect to Redis node',
+                    ['node' => $this->id, 'host' => $host, 'port' => $port]
+                );
                 return false;
             }
 
@@ -58,7 +62,7 @@ class RedisNode extends CacheNode
             if ($password !== '') {
                 $authenticated = $this->redis->auth($password);
                 if (!$authenticated) {
-                    error_log("Redis authentication failed for node {$this->id}");
+                    FrameworkLogger::for(null)->warning('Redis authentication failed', ['node' => $this->id]);
                     return false;
                 }
             }
@@ -71,14 +75,20 @@ class RedisNode extends CacheNode
             // Test connection with a ping
             $ping = $this->redis->ping();
             if ($ping !== "+PONG" && $ping !== true) {
-                error_log("Redis ping failed for node {$this->id}: " . var_export($ping, true));
+                FrameworkLogger::for(null)->warning(
+                    'Redis ping failed',
+                    ['node' => $this->id, 'response' => var_export($ping, true)]
+                );
                 return false;
             }
 
             $this->connected = true;
             return true;
         } catch (\Exception $e) {
-            error_log("Redis connection error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis connection failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             $this->connected = false;
             return false;
         }
@@ -119,7 +129,10 @@ class RedisNode extends CacheNode
                 return $this->redis->set($key, $value);
             }
         } catch (\Exception $e) {
-            error_log("Redis set error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis set failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -140,7 +153,10 @@ class RedisNode extends CacheNode
             $value = $this->redis->get($key);
             return $value !== false ? $value : null;
         } catch (\Exception $e) {
-            error_log("Redis get error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis get failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return null;
         }
     }
@@ -161,7 +177,10 @@ class RedisNode extends CacheNode
             $result = $this->redis->del($key);
             return is_numeric($result) && (int)$result > 0;
         } catch (\Exception $e) {
-            error_log("Redis delete error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis delete failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -180,7 +199,10 @@ class RedisNode extends CacheNode
         try {
             return $this->redis->flushDB();
         } catch (\Exception $e) {
-            error_log("Redis clear error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis clear failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -200,7 +222,10 @@ class RedisNode extends CacheNode
         try {
             return (bool)$this->redis->exists($key);
         } catch (\Exception $e) {
-            error_log("Redis exists error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis exists failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -254,7 +279,10 @@ class RedisNode extends CacheNode
         try {
             return $this->redis->zAdd($tag, $score, $key) !== false;
         } catch (\Exception $e) {
-            error_log("Redis zAdd error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis zAdd failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -274,7 +302,10 @@ class RedisNode extends CacheNode
         try {
             return $this->redis->zRange($tag, 0, -1);
         } catch (\Exception $e) {
-            error_log("Redis zRange error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Redis zRange failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return [];
         }
     }

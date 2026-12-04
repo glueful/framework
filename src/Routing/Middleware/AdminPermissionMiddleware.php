@@ -22,6 +22,7 @@ use Glueful\Events\EventService;
 use Psr\Log\LoggerInterface;
 use Psr\Container\ContainerInterface;
 use Glueful\Support\SensitiveParamRedactor;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Admin Permission Middleware for Next-Gen Router
@@ -1128,21 +1129,17 @@ class AdminPermissionMiddleware implements RouteMiddleware
             $logData['details'] = $details;
         }
 
-        // Log using PSR logger if available
-        if ($this->logger !== null) {
-            $message = "Admin security event: {$event}";
-            match ($level) {
-                'critical' => $this->logger->critical($message, $logData),
-                'error' => $this->logger->error($message, $logData),
-                'warning' => $this->logger->warning($message, $logData),
-                'info' => $this->logger->info($message, $logData),
-                'debug' => $this->logger->debug($message, $logData),
-                default => $this->logger->info($message, $logData)
-            };
-        } else {
-            // Fallback to error_log
-            error_log('[ADMIN_SECURITY] ' . json_encode($logData));
-        }
+        // Log using the PSR logger, falling back to the framework logger
+        $logger = $this->logger ?? FrameworkLogger::for($this->appContext);
+        $message = "Admin security event: {$event}";
+        match ($level) {
+            'critical' => $logger->critical($message, $logData),
+            'error' => $logger->error($message, $logData),
+            'warning' => $logger->warning($message, $logData),
+            'info' => $logger->info($message, $logData),
+            'debug' => $logger->debug($message, $logData),
+            default => $logger->info($message, $logData)
+        };
     }
 
     /**

@@ -10,6 +10,7 @@ use Glueful\Helpers\CacheHelper;
 use Exception;
 use Glueful\Http\Exceptions\Domain\BusinessLogicException;
 use Glueful\Http\Exceptions\Domain\DatabaseException;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Service for collecting and analyzing API metrics
@@ -31,6 +32,7 @@ class ApiMetricsService
     private int $aggregatedMetricsTTL = 86400 * 365; // Store aggregated metrics for 1 year
     private int $metricsFlushThreshold = 50; // Flush to database after this many metrics
     private string $cacheKeyPrefix = 'api_metrics_';
+    private ?ApplicationContext $context;
 
     /**
      * @param CacheStore<mixed>|null $cache
@@ -40,6 +42,7 @@ class ApiMetricsService
         ?Connection $connection = null,
         ?ApplicationContext $context = null
     ) {
+        $this->context = $context;
         try {
             // Assign dependencies with sensible defaults
             $this->cache = $cache ?? CacheHelper::createCacheInstance();
@@ -51,8 +54,10 @@ class ApiMetricsService
             // Schema is owned by the core 'glueful/framework:metrics' migration (registered when
             // metrics.database_store is true). No lazy runtime DDL — run `php glueful migrate:run`.
         } catch (\Exception $e) {
-            error_log("ApiMetricsService CRITICAL ERROR: Service initialization failed: " . $e->getMessage());
-            error_log($e->getTraceAsString());
+            FrameworkLogger::for($this->context)->critical('ApiMetricsService: Service initialization failed', [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
             throw $e; // Re-throw so the middleware knows the service failed
         }
     }
@@ -124,7 +129,7 @@ class ApiMetricsService
             $pendingMetrics = $this->cache?->get($cacheKey) ?? [];
 
             if (count($pendingMetrics) === 0) {
-                error_log("API Metrics: No pending metrics to flush");
+                FrameworkLogger::for($this->context)->debug('API Metrics: No pending metrics to flush');
                 return;
             }
 
@@ -147,13 +152,10 @@ class ApiMetricsService
                 ];
             }
 
-            // Batch insert raw metrics
+            // Batch insert raw metrics. A failure falls through to the outer catch, which puts the
+            // batch back in the pending queue; catching it here dropped the batch for good.
             if (count($rawMetricsToInsert) > 0) {
-                try {
-                    $this->db->table($this->metricsTable)->insertBatch($rawMetricsToInsert);
-                } catch (Exception $e) {
-                    error_log("API Metrics ERROR: Batch insert failed: " . $e->getMessage());
-                }
+                $this->db->table($this->metricsTable)->insertBatch($rawMetricsToInsert);
             }
 
             // Update daily aggregates in bulk to avoid N+1 queries
@@ -162,7 +164,9 @@ class ApiMetricsService
             // Purge old metrics to keep the database size manageable
             $this->purgeOldMetrics();
         } catch (Exception $e) {
-            error_log("Error flushing API metrics: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Error flushing API metrics', [
+                'error' => $e->getMessage(),
+            ]);
 
             // If an error occurs, put the metrics back in the queue to try again later
             $currentPending = $this->cache?->get($this->cacheKeyPrefix . 'pending') ?? [];
@@ -526,7 +530,9 @@ class ApiMetricsService
                 'top_endpoints' => array_slice($endpoints, 0, 5)
             ];
         } catch (Exception $e) {
-            error_log("Error retrieving API metrics: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Error retrieving API metrics', [
+                'error' => $e->getMessage(),
+            ]);
             // Return empty data structure if an error occurs
         }
 
@@ -553,7 +559,7 @@ class ApiMetricsService
 
             return true;
         } catch (Exception $e) {
-            error_log("Error resetting API metrics: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Error resetting API metrics', ['error' => $e->getMessage()]);
             return false;
         }
     }
@@ -582,7 +588,9 @@ class ApiMetricsService
                 ->where('reset_time', '<', $rateLimitCutoff)
                 ->delete();
         } catch (Exception $e) {
-            error_log("Error purging old API metrics: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Error purging old API metrics', [
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 

@@ -29,7 +29,7 @@ final class WhereTextTest extends TestCase
     {
         $query = $this->seededConnection()->table('items')->whereContains('name', 'Report');
 
-        self::assertStringContainsString('LOWER("name") LIKE ? ESCAPE \'!\'', $query->toSql());
+        self::assertStringContainsString('LOWER(`name`) LIKE ? ESCAPE \'!\'', $query->toSql());
         self::assertSame(['%report%'], $query->getBindings());
     }
 

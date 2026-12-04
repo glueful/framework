@@ -3,6 +3,7 @@
 namespace Glueful\Queue\Plugins;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\Events\EventDispatcher;
 use Glueful\Queue\Registry\DriverRegistry;
 
@@ -95,7 +96,10 @@ class PluginManager
 
             // Validate plugin structure
             if (!is_array($plugin) || !isset($plugin['name'])) {
-                error_log("Invalid plugin format in {$file}: missing 'name' field");
+                FrameworkLogger::for($this->context)->warning(
+                    "Invalid queue plugin format: missing 'name' field",
+                    ['file' => $file]
+                );
                 return;
             }
 
@@ -129,7 +133,10 @@ class PluginManager
                 call_user_func($plugin['init'], $this);
             }
         } catch (\Exception $e) {
-            error_log("Failed to load queue plugin {$file}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning(
+                'Failed to load queue plugin',
+                ['file' => $file, 'error' => $e->getMessage()]
+            );
         }
     }
 
@@ -142,13 +149,18 @@ class PluginManager
     private function registerPluginDriver(array $driverConfig): void
     {
         if (!isset($driverConfig['name']) || !isset($driverConfig['class'])) {
-            error_log("Invalid driver configuration: missing name or class");
+            FrameworkLogger::for($this->context)->warning(
+                'Invalid queue plugin driver configuration: missing name or class'
+            );
             return;
         }
 
         // Validate driver class exists
         if (!class_exists($driverConfig['class'])) {
-            error_log("Driver class not found: {$driverConfig['class']}");
+            FrameworkLogger::for($this->context)->warning(
+                'Queue plugin driver class not found',
+                ['class' => $driverConfig['class']]
+            );
             return;
         }
 
@@ -157,7 +169,10 @@ class PluginManager
             try {
                 $driver = new $driverConfig['class']();
                 if (!$driver instanceof \Glueful\Queue\Contracts\QueueDriverInterface) {
-                    error_log("Driver class does not implement QueueDriverInterface: {$driverConfig['class']}");
+                    FrameworkLogger::for($this->context)->warning(
+                        'Queue plugin driver class does not implement QueueDriverInterface',
+                        ['class' => $driverConfig['class']]
+                    );
                     return;
                 }
                 $info = $driver->getDriverInfo();
@@ -167,7 +182,10 @@ class PluginManager
                     $info
                 );
             } catch (\Exception $e) {
-                error_log("Failed to register driver '{$driverConfig['name']}': " . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning(
+                    'Failed to register queue plugin driver',
+                    ['driver' => $driverConfig['name'], 'error' => $e->getMessage()]
+                );
             }
         }
     }
@@ -201,7 +219,10 @@ class PluginManager
                     $result = call_user_func($plugin['hooks'][$hook], $data);
                     $results[] = $result;
                 } catch (\Exception $e) {
-                    error_log("Plugin hook error in '{$plugin['name']}' for hook '{$hook}': " . $e->getMessage());
+                    FrameworkLogger::for($this->context)->warning(
+                        'Queue plugin hook failed',
+                        ['plugin' => $plugin['name'], 'hook' => $hook, 'error' => $e->getMessage()]
+                    );
                 }
             }
         }

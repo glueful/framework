@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Database\Schema\Sqlite;
 
+use Glueful\Database\Driver\SQLiteDriver;
 use PDO;
 
 /**
@@ -259,6 +260,6 @@ class SqliteSchemaIntrospector
 
     private function quote(string $identifier): string
     {
-        return '"' . str_replace('"', '""', $identifier) . '"';
+        return SQLiteDriver::quote($identifier);
     }
 }

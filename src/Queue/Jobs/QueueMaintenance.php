@@ -3,6 +3,7 @@
 namespace Glueful\Queue\Jobs;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\QueueManager;
 use Glueful\Queue\Contracts\WorkerMonitorInterface;
 use Glueful\Queue\Monitoring\NullWorkerMonitor;
@@ -107,10 +108,10 @@ class QueueMaintenance
             $cleaned = $this->workerMonitor->cleanupOldWorkers($daysOld);
 
             $this->stats['cleaned_workers'] = $cleaned;
-            $this->log("Cleaned up {$cleaned} stale worker records");
+            $this->log('Cleaned up stale worker records', 'info', ['cleaned' => $cleaned]);
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Worker cleanup failed: " . $e->getMessage();
-            $this->log("Worker cleanup failed: " . $e->getMessage(), 'error');
+            $this->log('Worker cleanup failed', 'error', ['error' => $e->getMessage()]);
         }
     }
 
@@ -126,10 +127,10 @@ class QueueMaintenance
             $cleaned = $this->workerMonitor->cleanupOldMetrics($daysOld);
 
             $this->stats['cleaned_metrics'] = $cleaned;
-            $this->log("Cleaned up {$cleaned} old job metrics");
+            $this->log('Cleaned up old job metrics', 'info', ['cleaned' => $cleaned]);
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Metrics cleanup failed: " . $e->getMessage();
-            $this->log("Metrics cleanup failed: " . $e->getMessage(), 'error');
+            $this->log('Metrics cleanup failed', 'error', ['error' => $e->getMessage()]);
         }
     }
 
@@ -148,10 +149,10 @@ class QueueMaintenance
             $cleaned = $this->failedJobProvider->prune($daysOld);
 
             $this->stats['cleaned_failed_jobs'] = $cleaned;
-            $this->log("Cleaned up {$cleaned} old failed jobs");
+            $this->log('Cleaned up old failed jobs', 'info', ['cleaned' => $cleaned]);
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Failed jobs cleanup failed: " . $e->getMessage();
-            $this->log("Failed jobs cleanup failed: " . $e->getMessage(), 'error');
+            $this->log('Failed jobs cleanup failed', 'error', ['error' => $e->getMessage()]);
         }
     }
 
@@ -175,15 +176,19 @@ class QueueMaintenance
                     $optimized++;
                 } catch (\Exception $e) {
                     $this->stats['errors'][] = "Optimization failed for {$connectionName}: " . $e->getMessage();
-                    $this->log("Optimization failed for {$connectionName}: " . $e->getMessage(), 'error');
+                    $this->log(
+                        'Queue optimization failed for connection',
+                        'error',
+                        ['connection' => $connectionName, 'error' => $e->getMessage()]
+                    );
                 }
             }
 
             $this->stats['optimized_queues'] = $optimized;
-            $this->log("Optimized {$optimized} queue connections");
+            $this->log('Optimized queue connections', 'info', ['optimized' => $optimized]);
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Queue optimization failed: " . $e->getMessage();
-            $this->log("Queue optimization failed: " . $e->getMessage(), 'error');
+            $this->log('Queue optimization failed', 'error', ['error' => $e->getMessage()]);
         }
     }
 
@@ -210,7 +215,7 @@ class QueueMaintenance
                 break;
 
             default:
-                $this->log("No optimization available for driver: {$driverName}");
+                $this->log('No optimization available for driver', 'info', ['driver' => $driverName]);
                 break;
         }
     }
@@ -229,7 +234,7 @@ class QueueMaintenance
         // - VACUUM operations (for SQLite)
         // - Index optimization
         // For now, just log the activity
-        $this->log("Performed database optimization for {$connectionName}");
+        $this->log('Performed database optimization', 'info', ['connection' => $connectionName]);
     }
 
     /**
@@ -246,7 +251,7 @@ class QueueMaintenance
         // - Key expiration cleanup
         // - Connection pool optimization
         // For now, just log the activity
-        $this->log("Performed Redis optimization for {$connectionName}");
+        $this->log('Performed Redis optimization', 'info', ['connection' => $connectionName]);
     }
 
     /**
@@ -272,10 +277,10 @@ class QueueMaintenance
 
             // Save statistics (this could be saved to database, cache, or file)
             $this->saveStatistics($totalStats);
-            $this->log("Updated queue statistics");
+            $this->log('Updated queue statistics');
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Statistics update failed: " . $e->getMessage();
-            $this->log("Statistics update failed: " . $e->getMessage(), 'error');
+            $this->log('Statistics update failed', 'error', ['error' => $e->getMessage()]);
         }
     }
 
@@ -314,16 +319,20 @@ class QueueMaintenance
                 }
             }
 
-            $this->log("Health check: {$healthyConnections} healthy connections");
+            $this->log('Health check completed', 'info', ['healthy_connections' => $healthyConnections]);
 
             if (count($unhealthyConnections) > 0) {
                 foreach ($unhealthyConnections as $unhealthy) {
-                    $this->log("Unhealthy connection {$unhealthy['connection']}: {$unhealthy['message']}", 'warning');
+                    $this->log(
+                        'Unhealthy queue connection',
+                        'warning',
+                        ['connection' => $unhealthy['connection'], 'message' => $unhealthy['message']]
+                    );
                 }
             }
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Health check failed: " . $e->getMessage();
-            $this->log("Health check failed: " . $e->getMessage(), 'error');
+            $this->log('Health check failed', 'error', ['error' => $e->getMessage()]);
         }
     }
 
@@ -348,7 +357,7 @@ class QueueMaintenance
      */
     private function logMaintenanceStart(): void
     {
-        $this->log("Queue maintenance started");
+        $this->log('Queue maintenance started');
     }
 
     /**
@@ -359,7 +368,7 @@ class QueueMaintenance
     private function logMaintenanceComplete(): void
     {
         $duration = time() - $this->stats['start_time'];
-        $this->log("Queue maintenance completed in {$duration} seconds");
+        $this->log('Queue maintenance completed', 'info', ['duration' => $duration]);
 
         // Log summary
         $summary = [
@@ -371,7 +380,7 @@ class QueueMaintenance
             'error_count' => count($this->stats['errors']),
         ];
 
-        $this->log("Maintenance summary: " . json_encode($summary));
+        $this->log('Maintenance summary', 'info', $summary);
     }
 
     /**
@@ -382,26 +391,24 @@ class QueueMaintenance
      */
     private function logMaintenanceError(\Exception $exception): void
     {
-        $this->log("Queue maintenance failed: " . $exception->getMessage(), 'error');
+        $this->log('Queue maintenance failed', 'error', ['error' => $exception->getMessage()]);
         $this->stats['errors'][] = $exception->getMessage();
     }
 
     /**
      * Log message
      *
+     * Errors are always logged; other levels only when queue maintenance debug mode is on.
+     *
      * @param string $message Log message
-     * @param string $level Log level
+     * @param string $level PSR-3 log level
+     * @param array<string, mixed> $context Log context
      * @return void
      */
-    private function log(string $message, string $level = 'info'): void
+    private function log(string $message, string $level = 'info', array $context = []): void
     {
-        $timestamp = date('Y-m-d H:i:s');
-        $logMessage = "[{$timestamp}] QUEUE_MAINTENANCE.{$level}: {$message}";
-
-        if ($level === 'error') {
-            error_log($logMessage);
-        } elseif ($this->isDebugMode()) {
-            error_log($logMessage);
+        if ($level === 'error' || $this->isDebugMode()) {
+            FrameworkLogger::for($this->context)->log($level, 'Queue maintenance: ' . $message, $context);
         }
     }
 

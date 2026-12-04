@@ -28,7 +28,7 @@ if (!function_exists('env')) {
         // job or a container exported must be read from getenv() or it is invisible.
         $value = $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
 
-        if ($value === false || $value === null) {
+        if ($value === false) {
             return $default;
         }
         if (!is_string($value)) {
@@ -72,6 +72,8 @@ if (!function_exists('config')) {
 if (!function_exists('loadConfigWithHierarchy')) {
     /**
      * Load config file with framework + application hierarchy
+     *
+     * @return array<mixed>
      */
     function loadConfigWithHierarchy(\Glueful\Bootstrap\ApplicationContext $context, string $file): array
     {
@@ -119,6 +121,10 @@ if (!function_exists('mergeConfigs')) {
      * - Associative arrays: recursively merged (app overrides framework)
      * - Numeric arrays (lists): appended + de-duplicated
      * - Per-key strategy: certain keys always treated as lists
+     *
+     * @param array<mixed> $framework
+     * @param array<mixed> $application
+     * @return array<mixed>
      */
     function mergeConfigs(array $framework, array $application): array
     {
@@ -164,7 +170,7 @@ if (!function_exists('mergeConfigs')) {
                                 }
                             }
 
-                            $a[$key] = array_values($deduped);
+                            $a[$key] = $deduped;
                         } else {
                             $a[$key] = $merge($a[$key], $value, $currentPath);
                         }
@@ -187,9 +193,8 @@ if (!function_exists('parseConfigString')) {
      * Parses a config string in the format "key1:value1,key2:value2,..."
      *
      * @param string $configString The configuration string to parse.
-     * @return array An associative array of key-value pairs.
+     * @return array<string, string|int|bool> An associative array of key-value pairs.
      */
-
     function parseConfigString(string $configString): array
     {
         $config = [];
@@ -298,7 +303,7 @@ if (!function_exists('dump')) {
      */
     function dump(...$vars): void
     {
-        if (env('APP_ENV') !== 'development' || !env('APP_DEBUG', false)) {
+        if (env('APP_ENV') !== 'development' || env('APP_DEBUG', false) !== true) {
             // In production, fall back to simple var_dump
             foreach ($vars as $var) {
                 var_dump($var);
@@ -369,7 +374,7 @@ if (!function_exists('parameter')) {
         $container = $context->getContainer();
 
         // Legacy Symfony-style parameter API if available
-        if (is_object($container) && method_exists($container, 'getParameter')) {
+        if (method_exists($container, 'getParameter')) {
             try {
                 /** @var callable $callback */
                 $callback = [$container, 'getParameter'];
@@ -381,7 +386,7 @@ if (!function_exists('parameter')) {
 
         // Prefer ParamBag service if present (new container)
         try {
-            if ($container instanceof \Psr\Container\ContainerInterface && $container->has('param.bag')) {
+            if ($container->has('param.bag')) {
                 $bag = $container->get('param.bag');
                 if ($bag instanceof \Glueful\Container\Support\ParamBag) {
                     return $bag->get($name);
@@ -456,7 +461,7 @@ if (!function_exists('get_service_ids')) {
      * Returns an array of all service identifiers registered
      * in the DI container. Useful for debugging and introspection.
      *
-     * @return array Array of service IDs
+     * @return list<string> Array of service IDs
      */
     function get_service_ids(): array
     {
@@ -559,7 +564,7 @@ if (!function_exists('config_path')) {
         $appConfigPath = $configPaths['application'] ?? ($configPaths[1] ?? base_path($context, 'config'));
 
         // If no specific file requested, return app config directory
-        if (empty($path)) {
+        if ($path === '') {
             return $appConfigPath;
         }
 
@@ -690,7 +695,7 @@ if (!function_exists('api_url')) {
 
         $url = $baseUrl . $prefix;
 
-        if (!empty($path)) {
+        if ($path !== '') {
             $url .= '/' . ltrim($path, '/');
         }
 
@@ -718,19 +723,22 @@ if (!function_exists('api_prefix')) {
     function api_prefix(\Glueful\Bootstrap\ApplicationContext $context): string
     {
         $versionConfig = config($context, 'api.versioning', []);
+        $versionConfig = is_array($versionConfig) ? $versionConfig : [];
         $parts = [];
 
         // Add prefix if configured (e.g., "/api")
-        $applyPrefix = $versionConfig['apply_prefix_to_routes'] ?? true;
+        $applyPrefix = (bool) ($versionConfig['apply_prefix_to_routes'] ?? true);
         $prefix = $versionConfig['prefix'] ?? '/api';
+        $prefix = is_string($prefix) ? $prefix : '/api';
 
-        if ($applyPrefix && !empty($prefix)) {
+        if ($applyPrefix && $prefix !== '') {
             $parts[] = rtrim($prefix, '/');
         }
 
         // Add version if configured (e.g., "/v1")
-        $versionInPath = $versionConfig['version_in_path'] ?? true;
+        $versionInPath = (bool) ($versionConfig['version_in_path'] ?? true);
         $version = $versionConfig['default'] ?? '1';
+        $version = is_scalar($version) ? (string) $version : '1';
 
         if ($versionInPath) {
             $parts[] = '/v' . $version;
@@ -762,7 +770,7 @@ if (!function_exists('is_api_path')) {
         $prefix = api_prefix($context);
 
         // If no prefix configured, all routes are considered API routes
-        if (empty($prefix)) {
+        if ($prefix === '') {
             return true;
         }
 

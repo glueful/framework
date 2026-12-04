@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Cache\Nodes;
 
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Security\SecureSerializer;
 
 /**
@@ -48,13 +49,19 @@ class FileNode extends CacheNode
         if (!is_dir($this->path)) {
             $created = mkdir($this->path, 0755, true);
             if (!$created) {
-                error_log("Failed to create cache directory for node {$this->id}: {$this->path}");
+                FrameworkLogger::for(null)->warning(
+                    'Failed to create cache directory',
+                    ['node' => $this->id, 'path' => $this->path]
+                );
                 return false;
             }
         }
 
         if (!is_writable($this->path)) {
-            error_log("Cache directory is not writable for node {$this->id}: {$this->path}");
+            FrameworkLogger::for(null)->warning(
+                'Cache directory is not writable',
+                ['node' => $this->id, 'path' => $this->path]
+            );
             return false;
         }
 
@@ -141,7 +148,10 @@ class FileNode extends CacheNode
 
             return $success;
         } catch (\Exception $e) {
-            error_log("File cache set error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'File cache set failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -189,7 +199,10 @@ class FileNode extends CacheNode
 
             return $this->serializer->unserialize($content);
         } catch (\Exception $e) {
-            error_log("File cache get error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'File cache get failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return null;
         }
     }
@@ -240,7 +253,10 @@ class FileNode extends CacheNode
             $this->clearDirectory($this->path);
             return true;
         } catch (\Exception $e) {
-            error_log("File cache clear error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'File cache clear failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -309,7 +325,10 @@ class FileNode extends CacheNode
 
             return true;
         } catch (\Exception $e) {
-            error_log("File cache exists error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'File cache exists failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -415,7 +434,10 @@ class FileNode extends CacheNode
             // Write updated tag set
             return file_put_contents($tagPath, $this->serializer->serialize($tagSet)) !== false;
         } catch (\Exception $e) {
-            error_log("File cache addTaggedKey error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'File cache addTaggedKey failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -444,7 +466,10 @@ class FileNode extends CacheNode
             $tagSet = is_array($result) ? $result : [];
             return array_keys($tagSet);
         } catch (\Exception $e) {
-            error_log("File cache getTaggedKeys error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'File cache getTaggedKeys failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return [];
         }
     }

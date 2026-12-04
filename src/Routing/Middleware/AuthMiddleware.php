@@ -22,6 +22,7 @@ use Glueful\Events\Http\HttpAuthSuccessEvent;
 use Glueful\Events\EventService;
 use Psr\Log\LoggerInterface;
 use Glueful\Support\SensitiveParamRedactor;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Enterprise Authentication Middleware for Next-Gen Router
@@ -444,12 +445,8 @@ class AuthMiddleware implements RouteMiddleware
         Request $request,
         ?string $requestId = null
     ): void {
-        if ($this->logger === null) {
-            error_log($message . ': ' . $exception->getMessage());
-            return;
-        }
-
-        $this->logger->error($message, [
+        $logger = $this->logger ?? FrameworkLogger::for($this->context);
+        $logger->error($message, [
             'type' => 'auth_error',
             'exception' => $exception->getMessage(),
             'trace' => $exception->getTraceAsString(),

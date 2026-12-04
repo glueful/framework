@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Glueful\Support\Documentation;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
+use Psr\Log\LoggerInterface;
 
 /**
  * API Documentation Generator
@@ -51,6 +53,11 @@ class DocGenerator
         $this->openApiVersion = $openApiVersion
             ?? $this->getConfig('documentation.openapi_version', '3.1.0');
         $this->operationIds = new OperationIdGenerator();
+    }
+
+    private function logger(): LoggerInterface
+    {
+        return FrameworkLogger::for($this->context);
     }
 
     /**
@@ -244,13 +251,13 @@ class DocGenerator
     {
         $jsonContent = file_get_contents($filename);
         if ($jsonContent === false || $jsonContent === '') {
-            error_log("DocGenerator: Could not read table definition file: $filename");
+            $this->logger()->warning('DocGenerator: Could not read table definition file', ['file' => $filename]);
             return;
         }
 
         $definition = json_decode($jsonContent, true);
         if ($definition === null || $definition === false) {
-            error_log("DocGenerator: Invalid JSON in table definition file: $filename");
+            $this->logger()->warning('DocGenerator: Invalid JSON in table definition file', ['file' => $filename]);
             return;
         }
 
@@ -273,18 +280,27 @@ class DocGenerator
     {
         $jsonContent = file_get_contents($filename);
         if ($jsonContent === false || $jsonContent === '') {
-            error_log("DocGenerator: Could not read custom API definition file: $filename");
+            $this->logger()->warning(
+                'DocGenerator: Could not read custom API definition file',
+                ['file' => $filename]
+            );
             return;
         }
 
         $definition = json_decode($jsonContent, true);
         if ($definition === null || $definition === false) {
-            error_log("DocGenerator: Invalid JSON in custom API definition file: $filename");
+            $this->logger()->warning(
+                'DocGenerator: Invalid JSON in custom API definition file',
+                ['file' => $filename]
+            );
             return;
         }
 
         if (!isset($definition['doc'])) {
-            error_log("DocGenerator: Missing 'doc' key in custom API definition file: $filename");
+            $this->logger()->warning(
+                "DocGenerator: Missing 'doc' key in custom API definition file",
+                ['file' => $filename]
+            );
             return;
         }
 
@@ -307,7 +323,7 @@ class DocGenerator
         }
 
         if (!is_dir($extensionsPath)) {
-            error_log("Extensions documentation directory not found: $extensionsPath");
+            $this->logger()->warning('Extensions documentation directory not found', ['path' => $extensionsPath]);
             return;
         }
 
@@ -378,7 +394,7 @@ class DocGenerator
         }
 
         if (!is_dir($routesPath)) {
-            error_log("Routes documentation directory not found: $routesPath");
+            $this->logger()->warning('Routes documentation directory not found', ['path' => $routesPath]);
             return;
         }
 
@@ -753,13 +769,19 @@ class DocGenerator
     {
         $jsonContent = file_get_contents($filePath);
         if ($jsonContent === false || $jsonContent === '') {
-            error_log("DocGenerator: Could not read $type definition file: $filePath");
+            $this->logger()->warning(
+                'DocGenerator: Could not read definition file',
+                ['type' => $type, 'file' => $filePath]
+            );
             return;
         }
 
         $definition = json_decode($jsonContent, true);
         if ($definition === null || $definition === false) {
-            error_log("DocGenerator: Invalid JSON in $type definition file: $filePath");
+            $this->logger()->warning(
+                'DocGenerator: Invalid JSON in definition file',
+                ['type' => $type, 'file' => $filePath]
+            );
             return;
         }
 
@@ -1581,7 +1603,7 @@ class DocGenerator
         // Verify fields is an array
         if (!is_array($definition['fields'])) {
             $tableName = $definition['name'] ?? 'unknown';
-            error_log("Fields is not an array for table: $tableName");
+            $this->logger()->warning('Fields is not an array for table', ['table' => $tableName]);
             return [];
         }
 

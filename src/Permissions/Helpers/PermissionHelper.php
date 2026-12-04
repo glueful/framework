@@ -6,6 +6,7 @@ namespace Glueful\Permissions\Helpers;
 
 use Glueful\Permissions\PermissionManager;
 use Glueful\Interfaces\Permission\PermissionStandards;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Permission Helper Class
@@ -234,7 +235,11 @@ class PermissionHelper
             return $manager->can($userUuid, $permission, $resource, $context);
         } catch (\Exception $e) {
             // Log error but don't expose it
-            error_log("Permission check failed for user {$userUuid}, permission {$permission}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning('Permission check failed', [
+                'user_uuid' => $userUuid,
+                'permission' => $permission,
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }

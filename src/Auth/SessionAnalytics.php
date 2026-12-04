@@ -7,6 +7,7 @@ namespace Glueful\Auth;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Cache\CacheStore;
 use Glueful\Helpers\CacheHelper;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Session Analytics and Metrics System
@@ -264,7 +265,9 @@ class SessionAnalytics
 
             $events = $securityEvents;
         } catch (\Exception $e) {
-            error_log("Failed to get security events: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to get security events', [
+                'error' => $e->getMessage(),
+            ]);
             $events = ['error' => 'Unable to retrieve security events'];
         }
 

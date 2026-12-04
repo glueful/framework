@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Glueful\Controllers\Traits;
 
+use Glueful\Logging\FrameworkLogger;
+
 /**
  * QueryRestrictionsTrait
  *
@@ -124,9 +126,11 @@ trait QueryRestrictionsTrait
     protected function logQueryRestriction(string $table, string $param, string $requiredPermission): void
     {
         // Log to error log instead of audit system
-        error_log(
-            "Query restriction: User blocked from searching {$table} by {$param} (requires {$requiredPermission})"
-        );
+        FrameworkLogger::for(null)->notice('Query restriction: User blocked from searching by restricted parameter', [
+            'table' => $table,
+            'param' => $param,
+            'required_permission' => $requiredPermission,
+        ]);
     }
 
     /**
