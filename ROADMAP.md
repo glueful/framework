@@ -21,6 +21,17 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.100.0 — Angetenar (Released 2026-12-04)
+- **Framework internals log through PSR-3** — ~200 `error_log()` calls now go through the new
+  `FrameworkLogger` (container logger, `ErrorLogLogger` fallback) with static messages and context.
+- **Scheduler results** — `runDueJobs()`/`runAllJobs()` return per-job results, a failing job no longer
+  skips the rest, refused handlers count as failures, `queue:scheduler run` exits non-zero on failure.
+- **SQLite identifiers quoted with backticks** — a misspelled column fails instead of becoming a string literal.
+- **Connection pool session isolation** — a transient `DISCARD ALL` failure retires the connection instead of
+  disabling reset pool-wide; MySQL no longer sends the non-SQL `RESET CONNECTION`.
+- **Fixes** — API metrics re-queued on insert failure; extension route-file errors stop the boot in production.
+- Notes: minor; upgrade notes for log destinations, scheduler exit codes and SQLite missing-column errors.
+
 ### 1.99.1 — Anadolu (Released 2026-12-04)
 - **`SchemaBuilder::addIndex()`/`addForeignKey()` throw on DDL failure** instead of logging and
   returning; `addForeignKey()` now actually creates the constraint on SQLite (via `alterTable()`).
