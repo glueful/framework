@@ -272,6 +272,7 @@ interface SchemaBuilderInterface
      *
      * @param  array<int, array<string, mixed>> $indexes Index definitions
      * @return self For method chaining
+     * @throws \RuntimeException If the DDL fails; nothing is left pending
      */
     public function addIndex(array $indexes): self;
 
@@ -289,6 +290,7 @@ interface SchemaBuilderInterface
      *
      * @param  array<int, array<string, mixed>> $foreignKeys Foreign key definitions
      * @return self For method chaining
+     * @throws \RuntimeException If the DDL fails; nothing is left pending
      */
     public function addForeignKey(array $foreignKeys): self;
 
