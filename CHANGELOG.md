@@ -6,6 +6,25 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.99.0] - 2026-12-04 — Anadolu
+
+Fail-fast boot, no process-wide session reads.
+
+### Changed
+
+- **Boot fails fast.** An error while loading routes or attribute controllers, initializing auth providers, discovering extensions, or constructing, registering or booting an extension provider now stops the boot in every environment. Before, `Framework` caught these errors, wrote one `error_log` line, and served a half-booted app: routes missing, auth half set up, or every provider after the failing one left unbooted (their routes, menus and listeners silently absent). In production, `ExtensionManager` also logged and skipped a failing provider. A provider failure is rethrown as a `RuntimeException` that names the provider and the phase, with the original error as its previous exception. Writing the route cache is the one step that stays non-fatal, since it is only an optimisation.
+- **No process-wide session reads.** `TracingMiddleware` takes `enduser.id` from the request's `auth.user.uuid` attribute instead of `$_SESSION['user_uuid']`. The audit user resolver in `CoreProvider` and `LogManager`'s auth context no longer fall back to `$_SESSION`. In a long-running worker that state is shared across requests; nothing in the framework writes it.
+- **`SecureSerializer`** drops allow-list entries for classes that do not exist: the RBAC extension models and `Glueful\Models\User`, `UserProfile`, `Glueful\Auth\SessionData` and `Glueful\Cache\CacheMetadata` from `forCache()`. Extra classes are still allowed per call (`unserialize()`'s `$additionalAllowedClasses`) or per instance (`addAllowedClass()`).
+
+### Fixed
+
+- Running the framework's own CLI from its checkout no longer loads the framework's route files twice ("Route already defined for GET:/health"). The base path is the framework there, so its `routes/` directory was loaded as app routes too. Under the old swallowing boot this left the CLI with a partial route table.
+
+### Upgrade Notes
+
+- **A boot error now stops the app instead of degrading it.** Check your error log for lines that start with `HTTP layer initialization failed`, `Auth initialization failed`, `Extensions discovery failed`, `Extensions boot failed`, or `[Extensions] Provider failed during`. Each one is a failure that is now fatal. In particular, a provider whose `boot()` queries the database or cache will stop the boot while that service is down; move such work out of `boot()` or make it lazy.
+- Code that put the user id in `$_SESSION['user_uuid']` / `$_SESSION['user_id']` for tracing or audit attribution should rely on the `auth` middleware's `auth.user.uuid` request attribute instead.
+
 ## [1.98.2] - 2026-12-04 — Amansinaya
 
 Auth, JWT and encryption correctness fixes.
