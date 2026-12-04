@@ -230,6 +230,19 @@ class ApiKeyAuthenticationProvider implements AuthenticationProviderInterface
      */
     private function extractApiKeyFromRequest(Request $request): ?string
     {
+        return self::apiKeyFromRequest($request, $this->queryParamAllowed());
+    }
+
+    /**
+     * The API key a request carries, from the sources this provider reads: the `X-API-Key`
+     * header (preferred), the `?api_key=` query parameter when $allowQueryParam (config
+     * `security.api_keys.allow_query_param`), or `Authorization: ApiKey <key>`. Null when none.
+     *
+     * Public so the `auth` middleware's credential check sees the same sources the provider
+     * authenticates from.
+     */
+    public static function apiKeyFromRequest(Request $request, bool $allowQueryParam): ?string
+    {
         // Check for API key in the X-API-Key header (preferred)
         $apiKey = $request->headers->get('X-API-Key');
         if ($apiKey !== null && $apiKey !== '') {
@@ -239,7 +252,7 @@ class ApiKeyAuthenticationProvider implements AuthenticationProviderInterface
         // Check for API key in the query string -- only when explicitly enabled. Query
         // strings leak into access logs, proxies, browser history, and Referer headers, so
         // this is off by default (mirrors the JWT security.tokens.allow_query_param gate).
-        if ($this->queryParamAllowed()) {
+        if ($allowQueryParam) {
             $apiKey = $request->query->get('api_key');
             if (is_string($apiKey) && $apiKey !== '') {
                 return $apiKey;
@@ -249,7 +262,9 @@ class ApiKeyAuthenticationProvider implements AuthenticationProviderInterface
         // Check for API key in the Authorization header with "ApiKey" prefix
         $authHeader = $request->headers->get('Authorization');
         if ($authHeader !== null && $authHeader !== '' && strpos($authHeader, 'ApiKey ') === 0) {
-            return substr($authHeader, 7);
+            $apiKey = substr($authHeader, 7);
+
+            return $apiKey !== '' ? $apiKey : null;
         }
 
         return null;

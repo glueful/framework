@@ -21,6 +21,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.98.1 — Amansinaya (Released 2026-12-04)
+- **`X-API-Key` alone authenticates** through the `auth` middleware (also `Authorization: ApiKey`
+  and the opt-in `?api_key=`); it was refused as "Authentication required" before the `api_key`
+  provider ran.
+- **API-key requests get `auth.user.uuid`**, filled from the authenticated identity.
+- Notes: patch; no configuration or schema changes.
+
 ### 1.98.0 — Amansinaya (Released 2026-12-04)
 - **Multi-condition join ON clauses** — `join()`/`leftJoin()`/`rightJoin()` take a closure that
   builds the ON clause with `JoinConditions` (`on`, `orOn`, bound `where`/`orWhere`, null checks),

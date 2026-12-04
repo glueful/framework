@@ -277,6 +277,72 @@ final class BoundApiKeyAuthenticationTest extends TestCase
         self::assertSame($created['key']->uuid, $request->attributes->get('api_key_uuid'));
     }
 
+    // ── auth middleware with API-key credentials ──
+
+    public function testAnXApiKeyHeaderAloneAuthenticatesThroughTheMiddleware(): void
+    {
+        $created = ApiKeyService::create($this->context, ['user_uuid' => self::USER, 'name' => 'Header']);
+        $request = $this->requestWith($created['plain']);
+
+        $response = $this->apiKeyMiddleware()->handle($request, static fn(): Response => new Response('reached'));
+
+        self::assertInstanceOf(Response::class, $response);
+        self::assertSame('reached', $response->getContent());
+        self::assertSame(self::USER, $request->attributes->get('auth.user.uuid'));
+        $identity = $request->attributes->get('auth.user');
+        self::assertInstanceOf(UserIdentity::class, $identity);
+        self::assertSame(self::USER, $identity->uuid());
+    }
+
+    public function testAnApiKeyAuthorizationSchemeAuthenticatesThroughTheMiddleware(): void
+    {
+        $created = ApiKeyService::create($this->context, ['user_uuid' => self::USER, 'name' => 'Scheme']);
+        $request = Request::create('/x', 'GET');
+        $request->headers->set('Authorization', 'ApiKey ' . $created['plain']);
+
+        $response = $this->apiKeyMiddleware()->handle($request, static fn(): Response => new Response('reached'));
+
+        self::assertInstanceOf(Response::class, $response);
+        self::assertSame('reached', $response->getContent());
+        self::assertSame(self::USER, $request->attributes->get('auth.user.uuid'));
+    }
+
+    public function testAnUnknownXApiKeyIsInvalidCredentialsNotMissingOnes(): void
+    {
+        $response = $this->apiKeyMiddleware()->handle(
+            $this->requestWith('not-a-real-key'),
+            static fn(): Response => new Response('reached')
+        );
+
+        self::assertInstanceOf(Response::class, $response);
+        self::assertSame(401, $response->getStatusCode());
+        self::assertStringContainsString('Invalid credentials', (string) $response->getContent());
+    }
+
+    public function testTheMiddlewareIgnoresXApiKeyWhenTheApiKeyProviderIsNotConfigured(): void
+    {
+        $created = ApiKeyService::create($this->context, ['user_uuid' => self::USER, 'name' => 'JwtOnly']);
+        $manager = new AuthenticationManager($this->authProvider());
+        $middleware = new AuthMiddleware($manager, null, ['jwt'], [], $this->context);
+
+        $response = $middleware->handle(
+            $this->requestWith($created['plain']),
+            static fn(): Response => new Response('reached')
+        );
+
+        self::assertInstanceOf(Response::class, $response);
+        self::assertSame(401, $response->getStatusCode());
+        self::assertStringContainsString('Authentication required', (string) $response->getContent());
+    }
+
+    private function apiKeyMiddleware(): AuthMiddleware
+    {
+        $manager = new AuthenticationManager($this->authProvider());
+        $manager->registerProvider('api_key', $this->authProvider());
+
+        return new AuthMiddleware($manager, null, ['api_key'], [], $this->context);
+    }
+
     // ── Harness ──
 
     /** @return array{plain: string, key: ApiKey} */
