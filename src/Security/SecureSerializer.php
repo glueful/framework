@@ -32,11 +32,6 @@ class SecureSerializer
         'DateTimeImmutable',
         'DateInterval',
         'DateTimeZone',
-        // RBAC Extension Models
-        'Glueful\\Extensions\\RBAC\\Models\\Role',
-        'Glueful\\Extensions\\RBAC\\Models\\Permission',
-        'Glueful\\Extensions\\RBAC\\Models\\UserRole',
-        'Glueful\\Extensions\\RBAC\\Models\\RolePermission',
     ];
 
     /** @var array<string> Runtime allowed classes */
@@ -485,13 +480,9 @@ class SecureSerializer
      */
     public static function forCache(): self
     {
-        return new self([
-            // Additional cache-specific safe classes
-            'Glueful\\Models\\User',
-            'Glueful\\Models\\UserProfile',
-            'Glueful\\Auth\\SessionData',
-            'Glueful\\Cache\\CacheMetadata',
-        ], true); // Prefer JSON for cache
+        // Classes a cache entry may hold beyond the defaults are allowed per call
+        // (unserialize()'s $additionalAllowedClasses) or per instance (addAllowedClass()).
+        return new self([], true); // Prefer JSON for cache
     }
 
     /**

@@ -160,14 +160,6 @@ final class CoreProvider extends BaseServiceProvider
                             }
                         }
 
-                        // Session fallback
-                        if (isset($_SESSION['user_uuid']) && is_string($_SESSION['user_uuid'])) {
-                            return $_SESSION['user_uuid'];
-                        }
-                        if (isset($_SESSION['user_id']) && is_scalar($_SESSION['user_id'])) {
-                            return (string) $_SESSION['user_id'];
-                        }
-
                         // Laravel-style helper if present
                         if (function_exists('auth')) {
                             /** @var callable():(object|null) $f */

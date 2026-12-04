@@ -21,6 +21,16 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.99.0 — Anadolu (Released 2026-12-04)
+- **Boot fails fast** — route loading, auth initialization and extension discovery/register/boot
+  errors stop the app in every environment instead of serving it half-booted; a failing provider
+  is rethrown naming the provider and phase. Route-cache writes stay non-fatal.
+- **No `$_SESSION` reads** in tracing, the audit user resolver or log auth context; tracing takes
+  `enduser.id` from the request's `auth.user.uuid`.
+- **`SecureSerializer`** drops allow-list entries for classes that do not exist (RBAC models etc.).
+- **Framework CLI** no longer loads its own route files twice from its checkout.
+- Notes: minor; upgrade notes for fail-fast boot and session-based attribution.
+
 ### 1.98.2 — Amansinaya (Released 2026-12-04)
 - **Encrypted empty strings decrypt** — `encrypt('')` produced a payload `decrypt()` rejected.
 - **`auth` middleware reads the handled request first** (Bearer, then API key); `TokenManager`'s

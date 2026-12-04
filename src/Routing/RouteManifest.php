@@ -140,6 +140,12 @@ class RouteManifest
             return;
         }
 
+        // Run from the framework's own checkout (its CLI, its tests), the base path is the
+        // framework, so "app" routes would be the framework's route files, loaded again below.
+        if (realpath($routesDir) === realpath(dirname(dirname(__DIR__)) . '/routes')) {
+            return;
+        }
+
         /** @var array<string> $excludePatterns */
         $excludePatterns = $manifest['app_routes_exclude'] ?? ['_*.php'];
 
