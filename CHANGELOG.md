@@ -6,6 +6,34 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.98.2] - 2026-12-04 — Amansinaya
+
+Auth, JWT and encryption correctness fixes.
+
+### Fixed
+
+- **Encryption:** an encrypted empty string can be decrypted again. `encrypt('')` produced a valid payload (zero-byte ciphertext plus the GCM tag), but parsing rejected the empty ciphertext, so `decrypt()` threw `DecryptionException` and `isEncrypted()` returned `false`.
+- **`auth` middleware:** credentials are read from the request being handled first: the Bearer token, then the API key. `TokenManager`'s server-level lookup (the container's `RequestContext`, `getallheaders()`, `apache_request_headers()`) is now only a last resort. It is skipped when `APP_LONG_RUNNING=true`, where those globals can belong to a previous request. Before this change, a request handled without a bound container (a programmatic `$app->handle($request)`) was refused with "Authentication error occurred" even when it carried a valid Bearer token, because `TokenManager` threw before the request was checked.
+- **`auth` middleware:** the `catch (\Error)` fallbacks around `authenticateWithProviders()` and `isAdmin()` are removed. They were written for methods that might not exist, but both always do, so the catches only hid real `TypeError`s by falling back to weaker checks.
+- **`JWTService::setContext()`** clears the cached key and algorithm, so switching contexts no longer keeps signing and verifying with the previous context's key.
+- **`JWTService::decode()`** allows 60 seconds of clock drift on `iat` and `nbf`, so tokens issued by a node whose clock runs slightly ahead are no longer rejected. `exp` is unchanged.
+- **`JWTService::signRS256()`** throws on a JSON encoding failure instead of signing an empty segment.
+
+### Changed
+
+- **`auth` middleware logs and events:** the `token_prefix` field (the first 10 characters of the credential) is replaced by `token_fingerprint`, the first 12 hex characters of its SHA-256. For API keys and opaque tokens the prefix was a real share of the secret. This affects the auth success and failure log lines and the `HttpAuthSuccessEvent` payload.
+
+### Internal
+
+- PHPStan now reports unmatched ignore patterns (`reportUnmatchedIgnoredErrors: true`). The 16 dead patterns are removed, including the ones for the removed `EmailNotificationProvider` and `Glueful\DI\Container` classes and the broad `mixed`/array-offset ignores, which no longer matched anything. A stale inline ignore in `SeedCommand` is removed too.
+- `phpunit.xml.dist` sets `DB_DRIVER` (which `config/database.php` reads) instead of the unused `DB_CONNECTION`.
+- `composer.json`: the stray comma after `prefer-stable` is removed.
+
+### Upgrade Notes
+
+- If a log pipeline or an `HttpAuthSuccessEvent` listener reads `token_prefix`, switch it to `token_fingerprint`. The fingerprint is stable for a given credential, so it still correlates requests.
+- Apps on a long-running runtime (`APP_LONG_RUNNING=true`) whose server strips the `Authorization` header before PHP sees it must forward it (for example `CGIPassAuth On` on Apache). The middleware no longer falls back to the process-wide header functions there.
+
 ## [1.98.1] - 2026-12-04 — Amansinaya
 
 API-key requests through the `auth` middleware.

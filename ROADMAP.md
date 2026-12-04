@@ -21,6 +21,15 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.98.2 — Amansinaya (Released 2026-12-04)
+- **Encrypted empty strings decrypt** — `encrypt('')` produced a payload `decrypt()` rejected.
+- **`auth` middleware reads the handled request first** (Bearer, then API key); `TokenManager`'s
+  server-level lookup is a last resort and is skipped under `APP_LONG_RUNNING=true`.
+- **`token_prefix` → `token_fingerprint`** in auth logs and `HttpAuthSuccessEvent` (SHA-256, 12 hex).
+- **JWT:** `setContext()` clears the cached key; 60s clock-drift allowance on `iat`/`nbf`.
+- **PHPStan reports unmatched ignores**; 16 dead patterns pruned.
+- Notes: patch; upgrade notes for `token_fingerprint` and long-running header forwarding.
+
 ### 1.98.1 — Amansinaya (Released 2026-12-04)
 - **`X-API-Key` alone authenticates** through the `auth` middleware (also `Authorization: ApiKey`
   and the opt-in `?api_key=`); it was refused as "Authentication required" before the `api_key`
