@@ -11,6 +11,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 ### Internal
 
 - Release history before 1.80.0 moved verbatim from `CHANGELOG.md` and `ROADMAP.md` to `docs/archive/CHANGELOG-1.0-1.79.md` and `docs/archive/ROADMAP-1.0-1.79.md`. The root files keep 1.80.0 onward and link to the archives.
+- Removed 62 test methods that only ever skipped: `ExtensionServiceCompilerTest` (for a compiler deleted long ago), the all-placeholder `ORM\ModelTest`, and the placeholder methods in `ORM\RelationsTest` and `ORM\SoftDeletesTest`. None had assertions (the suite's assertion count is unchanged), and the ORM is covered by the integration suite. The suite now reports 4 skips, all environment-dependent (Redis, OPcache, CLI infrastructure), so a new skip stands out.
 
 ## [1.101.0] - 2026-12-04 — Anser
 
