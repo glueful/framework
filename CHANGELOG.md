@@ -6,6 +6,41 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.98.0] - 2026-12-04 — Amansinaya
+
+Multi-condition join ON clauses, plus join-binding and `hasJoins()` fixes.
+
+### Added
+- **Multi-condition join ON clauses.** `join()`, `leftJoin()` and `rightJoin()` (query builder and
+  ORM builder) accept a closure in place of the first column. The closure receives a
+  `Glueful\Database\Query\JoinConditions` and builds the ON clause with `on()`/`orOn()` (column
+  to column), `where()`/`orWhere()` (column to a bound value) and
+  `whereNull()`/`whereNotNull()`/`orWhereNull()`/`orWhereNotNull()`. This lets a LEFT JOIN filter
+  the joined table without dropping primary rows, e.g. skip a soft-deleted profile but keep the
+  user:
+  ```php
+  $db->table('users u')
+      ->leftJoin('profiles p', fn (JoinConditions $j) => $j
+          ->on('p.user_id', '=', 'u.id')
+          ->whereNull('p.deleted_at'))
+      ->get();
+  ```
+  The soft-delete filter still applies to the primary table only; joined tables are filtered
+  explicitly this way. Operators are allow-listed and values are bound, as in `where()`.
+
+### Fixed
+- **`QueryBuilder::hasJoins()` reported joins.** It read a join list that `join()` never filled,
+  so it always returned `false`. As a result the ORM soft-delete scope never qualified
+  `deleted_at` on joined queries; it now writes `table.deleted_at` when the query has a join.
+- **`count()` and `max()` send the JOIN bindings.** They sent only the WHERE bindings, which would
+  misalign placeholders once a join binds a value.
+
+### Upgrade Notes
+- `QueryBuilderInterface::join()`/`leftJoin()`/`rightJoin()` now take `string|Closure $first` with
+  nullable `$operator`/`$second`, and `JoinClauseInterface` gains `newConditions()` and
+  `addWithConditions()`. Code that only calls these methods is unaffected; a custom implementation
+  of either interface must adopt the new signatures.
+
 ## [1.97.2] - 2026-12-03 — Amadioha
 
 Soft-delete filtering fixes for joins and aliased tables.

@@ -21,6 +21,16 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.98.0 — Amansinaya (Released 2026-12-04)
+- **Multi-condition join ON clauses** — `join()`/`leftJoin()`/`rightJoin()` take a closure that
+  builds the ON clause with `JoinConditions` (`on`, `orOn`, bound `where`/`orWhere`, null checks),
+  so a LEFT JOIN can skip a joined table's soft-deleted rows without dropping the primary row.
+- **`hasJoins()` reports joins** — it always returned `false`, so the ORM soft-delete scope never
+  qualified `deleted_at` on joined queries.
+- **`count()`/`max()` send JOIN bindings** ahead of WHERE bindings.
+- Notes: minor; no configuration or schema changes. Custom implementations of
+  `QueryBuilderInterface`/`JoinClauseInterface` must adopt the widened join signatures.
+
 ### 1.97.2 — Amadioha (Released 2026-12-03)
 - **Soft-delete filter names its table** — joining two tables that both have `deleted_at` no
   longer fails as ambiguous (PostgreSQL, SQLite); the filter is `"users"."deleted_at" IS NULL`.
