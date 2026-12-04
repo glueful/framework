@@ -6,6 +6,27 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.101.0] - 2026-12-04 — Anser
+
+Field-selection limits on every route; dead code and unused parameters cleaned up.
+
+### Fixed
+
+- **A controller that type-hints `FieldSelector` gets the configured limits.** On a route without the `field_selection` middleware, the router built the selector with hardcoded limits (depth 6, 200 fields, 1000 items, not strict) and ignored `api.field_selection`. An app that lowered those limits was not protected on such routes. The router now reads `strict`, `maxDepth`, `maxFields` and `maxItems` from `api.field_selection`, as the middleware does.
+
+### Deprecated
+
+- Constructor and setter parameters that were accepted but never used are now marked `@deprecated` and will be removed in the next major version. They still accept values and do nothing, as before: `AuthenticationService` `$passwordHasher`, `RefreshService` `$sessionRepository`, `CircuitBreaker` and `RecoveryManager` `$config`, `ExtensionsController` `$extensions`, `ExecutionPlanAnalyzer` `$context`, `QueryBuilder` `$resultProcessor`, `Lock` `$ttl` (the TTL is applied to the underlying Symfony lock), `StreamingIterator` `$bufferSize`, `PermissionManager` `$sessionCacheManager`, `FailedJobProvider` `$maxRetries`, and `Projector`'s `$strictDefault`, `$maxDepthDefault`, `$maxFieldsDefault` and `$maxItemsDefault` (the limits that apply are on `FieldSelector`, built from `api.field_selection`).
+
+### Internal
+
+- PHPStan no longer ignores unused private methods and written-but-never-read properties across the codebase. The 37 findings that ignore was hiding are fixed: dead properties and private methods are deleted, and parameters kept for compatibility are deprecated (above). `CacheMaintenanceTask` no longer opens a cache connection it never used, so constructing it no longer fails when Redis or Memcached is down.
+
+### Upgrade Notes
+
+- If you lowered `api.field_selection` limits, they now also apply to controllers that inject `FieldSelector` on routes without the `field_selection` middleware: a deeper or wider selection is rejected there, and lists are capped at `maxItems`.
+- Deprecated parameters still accept values and have no effect, as before. Stop passing them before 2.0.
+
 ## [1.100.0] - 2026-12-04 — Angetenar
 
 Framework logging through PSR-3, honest scheduler results, SQLite identifier quoting, pool session isolation.

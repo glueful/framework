@@ -13,11 +13,11 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.100.0';
+    public const VERSION = '1.101.0';
 
 
     /** Release code name */
-    public const NAME = 'Angetenar';
+    public const NAME = 'Anser';
 
 
     /** Release date */
