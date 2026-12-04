@@ -26,6 +26,7 @@ Auth, JWT and encryption correctness fixes.
 ### Internal
 
 - PHPStan now reports unmatched ignore patterns (`reportUnmatchedIgnoredErrors: true`). The 16 dead patterns are removed, including the ones for the removed `EmailNotificationProvider` and `Glueful\DI\Container` classes and the broad `mixed`/array-offset ignores, which no longer matched anything. A stale inline ignore in `SeedCommand` is removed too.
+- Clean under PHPStan 2.4.0: `WebhookDispatcher` drops a context null check that an earlier guard already makes redundant, `SqliteSchemaIntrospector` builds its foreign-key column lists as lists, and `ExtensionResolver` types its topological-sort state.
 - `phpunit.xml.dist` sets `DB_DRIVER` (which `config/database.php` reads) instead of the unused `DB_CONNECTION`.
 - `composer.json`: the stray comma after `prefer-stable` is removed.
 
