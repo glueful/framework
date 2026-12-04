@@ -129,8 +129,7 @@
         "optimize-autoloader": true
     },
     "minimum-stability": "stable",
-    "prefer-stable": true
-,
+    "prefer-stable": true,
     "bin": [
         "bin/glueful"
     ]

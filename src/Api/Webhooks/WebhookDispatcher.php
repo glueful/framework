@@ -100,11 +100,9 @@ class WebhookDispatcher implements WebhookDispatcherInterface
 
         // Dispatch internal event if any deliveries were created
         if (count($deliveries) > 0) {
-            if ($this->context !== null) {
-                app($this->context, EventService::class)->dispatch(
-                    new WebhookDispatchedEvent($event, count($deliveries))
-                );
-            }
+            app($this->context, EventService::class)->dispatch(
+                new WebhookDispatchedEvent($event, count($deliveries))
+            );
         }
 
         return $deliveries;

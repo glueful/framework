@@ -80,7 +80,8 @@ final class ExtensionResolver
     private function topoSort(array $selected, array &$errors): array
     {
         $result = [];
-        $state = []; // provider => 0 unvisited, 1 visiting, 2 done
+        /** @var array<string, int> $state provider => 0 unvisited, 1 visiting, 2 done */
+        $state = [];
         $order = array_keys($selected);
 
         $visit = function (string $p) use (&$visit, &$state, &$result, $selected, &$errors): void {

@@ -122,7 +122,6 @@ class SeedCommand extends BaseCommand
             // A short name: scaffold:seeder generates App\Database\Seeders in an app, Database\Seeders
             // elsewhere. Use whichever exists (app first); otherwise report the legacy name.
             foreach (['App\\Database\\Seeders\\', 'Database\\Seeders\\'] as $namespace) {
-                // @phpstan-ignore function.impossibleType (app seeders exist only in consuming applications)
                 if (class_exists($namespace . $class)) {
                     return $namespace . $class;
                 }

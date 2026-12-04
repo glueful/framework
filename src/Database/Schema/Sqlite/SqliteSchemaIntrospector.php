@@ -85,13 +85,20 @@ class SqliteSchemaIntrospector
             $foreignKeys[$id]['from'][$seq] = (string) $row['from'];
             $foreignKeys[$id]['to'][$seq] = $row['to'] === null ? '' : (string) $row['to'];
         }
-        foreach ($foreignKeys as &$foreignKey) {
+        $orderedForeignKeys = [];
+        foreach ($foreignKeys as $foreignKey) {
             ksort($foreignKey['from']);
             ksort($foreignKey['to']);
-            $foreignKey['from'] = array_values($foreignKey['from']);
-            $foreignKey['to'] = array_values($foreignKey['to']);
+            $orderedForeignKeys[] = [
+                'id' => $foreignKey['id'],
+                'table' => $foreignKey['table'],
+                'from' => array_values($foreignKey['from']),
+                'to' => array_values($foreignKey['to']),
+                'onUpdate' => $foreignKey['onUpdate'],
+                'onDelete' => $foreignKey['onDelete'],
+                'match' => $foreignKey['match'],
+            ];
         }
-        unset($foreignKey);
 
         return new SqliteTableSnapshot(
             table: $table,
@@ -100,7 +107,7 @@ class SqliteSchemaIntrospector
             checks: $this->scanner->extractChecks($createSql),
             primaryKey: $primaryKey,
             autoIncrement: $this->scanner->containsKeyword($createSql, 'AUTOINCREMENT'),
-            foreignKeys: array_values($foreignKeys),
+            foreignKeys: $orderedForeignKeys,
             indexes: $indexes,
             triggers: $this->triggers($table),
             withoutRowid: $this->scanner->hasKeywordOutsideParens($createSql, 'WITHOUT ROWID'),
