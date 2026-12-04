@@ -29,9 +29,6 @@ class DocGenerator
     /** @var string|null Server URL discovered from merged definition files */
     private ?string $discoveredServerUrl = null;
 
-    /** @var ResourceRouteExpander|null Resource route expander for {resource} expansion */
-    private ?ResourceRouteExpander $resourceExpander = null;
-
     /** @var string OpenAPI version to use */
     private string $openApiVersion;
     private ?ApplicationContext $context;
@@ -452,7 +449,6 @@ class DocGenerator
      */
     public function generateResourceRoutes(ResourceRouteExpander $expander): void
     {
-        $this->resourceExpander = $expander;
         $tables = $expander->getTableSchemas();
 
         foreach ($tables as $tableName => $schema) {

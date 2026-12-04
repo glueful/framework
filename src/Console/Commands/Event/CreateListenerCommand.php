@@ -3,7 +3,6 @@
 namespace Glueful\Console\Commands\Event;
 
 use Glueful\Console\BaseCommand;
-use Glueful\Services\FileFinder;
 use Glueful\Storage\StorageManager;
 use Glueful\Storage\PathGuard;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -28,9 +27,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 )]
 class CreateListenerCommand extends BaseCommand
 {
-    private FileFinder $fileFinder;
-    private StorageManager $storage;
-
     protected function configure(): void
     {
         $this->setDescription('Create a new event listener class')
@@ -57,8 +53,6 @@ class CreateListenerCommand extends BaseCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $this->initializeServices();
-
         $listenerName = $input->getArgument('name');
         $eventClass = $input->getOption('event');
         $methodName = $input->getOption('method') ?? 'handle';
@@ -115,20 +109,6 @@ class CreateListenerCommand extends BaseCommand
             $this->error('Failed to create listener: ' . $e->getMessage());
             return self::FAILURE;
         }
-    }
-
-    /**
-     * Initialize required services
-     */
-    private function initializeServices(): void
-    {
-        $this->fileFinder = new FileFinder();
-        $this->storage = new StorageManager([
-            'default' => 'local',
-            'disks' => [
-                'local' => ['driver' => 'local', 'root' => base_path($this->getContext()), 'visibility' => 'private'],
-            ],
-        ], new PathGuard());
     }
 
     /**

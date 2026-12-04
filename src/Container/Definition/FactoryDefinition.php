@@ -9,10 +9,14 @@ use Psr\Container\ContainerInterface;
 final class FactoryDefinition implements DefinitionInterface
 {
     /**
+     * @param string $id Service id; accepted for a uniform `new XDefinition($id, ...)` shape, not stored.
      * @param callable $factory
      */
-    public function __construct(private string $id, private $factory, private bool $shared = true)
-    {
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($id: uniform definition signature)
+        string $id,
+        private $factory,
+        private bool $shared = true
+    ) {
     }
 
     public function resolve(ContainerInterface $container): mixed

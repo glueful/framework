@@ -25,10 +25,6 @@ class RequestContext
     private array $queryParams;
     /** @var array<string, mixed> */
     private array $parsedBody;
-    /** @var array<mixed> */
-    private array $uploadedFiles;
-    /** @var array<string, mixed> */
-    private array $attributes;
 
     public function __construct(ServerRequestInterface $request)
     {
@@ -37,8 +33,6 @@ class RequestContext
         $this->cookieParams = $request->getCookieParams();
         $this->queryParams = $request->getQueryParams();
         $this->parsedBody = (array)$request->getParsedBody();
-        $this->uploadedFiles = $request->getUploadedFiles();
-        $this->attributes = $request->getAttributes();
     }
 
     public function reset(?ServerRequestInterface $request = null): void
@@ -49,8 +43,6 @@ class RequestContext
         $this->cookieParams = $request->getCookieParams();
         $this->queryParams = $request->getQueryParams();
         $this->parsedBody = (array) $request->getParsedBody();
-        $this->uploadedFiles = $request->getUploadedFiles();
-        $this->attributes = $request->getAttributes();
     }
 
     /**

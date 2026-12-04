@@ -10,7 +10,6 @@ use Glueful\Controllers\ExtensionsController;
 use Glueful\DTOs\ExtensionInstallData;
 use Glueful\DTOs\ExtensionToggleData;
 use Glueful\Extensions\ExtensionCatalog;
-use Glueful\Extensions\ExtensionManager;
 use Glueful\Extensions\Install\ExtensionInstaller;
 use Glueful\Extensions\Install\HostCapability;
 use Glueful\Extensions\Schema\ExtensionOperation;
@@ -18,7 +17,6 @@ use Glueful\Extensions\Schema\ExtensionSchemaExecutor;
 use Glueful\Support\Process\ComposerBinaryResolver;
 use Glueful\Support\Process\ProcessRunner;
 use PHPUnit\Framework\TestCase;
-use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
 
 /**
@@ -176,24 +174,6 @@ final class ExtensionsControllerTest extends TestCase
             'install' => ['enabled' => $killSwitch, 'vendor' => 'glueful/'],
         ]);
 
-        $container = new class ($context) implements ContainerInterface {
-            public function __construct(private ApplicationContext $context)
-            {
-            }
-
-            public function get(string $id): mixed
-            {
-                return $id === ApplicationContext::class ? $this->context
-                    : throw new class ("No {$id}") extends \RuntimeException implements
-                        \Psr\Container\NotFoundExceptionInterface {};
-            }
-
-            public function has(string $id): bool
-            {
-                return $id === ApplicationContext::class;
-            }
-        };
-
         $rows = array_map(
             static fn(string $pkg) => ['package' => $pkg, 'description' => '', 'version' => '1.0.0',
                                        'downloads' => 0, 'repository' => '', 'state' => 'available'],
@@ -217,7 +197,6 @@ final class ExtensionsControllerTest extends TestCase
         };
 
         $host = new HostCapability($context, new ComposerBinaryResolver());
-        $extensions = new ExtensionManager($container);
         // Fake runner so install() never shells out to real composer in a unit test.
         $runner = new class ($composerExit) implements ProcessRunner {
             public function __construct(private int $exitCode)
@@ -299,7 +278,6 @@ final class ExtensionsControllerTest extends TestCase
         $this->inject($controller, ExtensionsController::class, 'catalog', $fakeCatalog);
         $this->inject($controller, ExtensionsController::class, 'installer', $installer);
         $this->inject($controller, ExtensionsController::class, 'host', $host);
-        $this->inject($controller, ExtensionsController::class, 'extensions', $extensions);
         $this->inject($controller, ExtensionsController::class, 'auditLog', new NullLogger());
 
         $controller->executor = $spyExecutor;

@@ -21,9 +21,6 @@ class RecoveryManager
     /** @var FailoverManager Failover manager instance */
     private $failoverManager;
 
-    /** @var array<string, mixed> Configuration for recovery */
-    private $config;
-
     /** @var array<string, array<string, mixed>> Status of recovery operations */
     private $recoveryStatus = [];
 
@@ -35,16 +32,16 @@ class RecoveryManager
      *
      * @param NodeHealthChecker $healthChecker Health checker instance
      * @param FailoverManager $failoverManager Failover manager instance
-     * @param array<string, mixed> $config Configuration for recovery
+     * @param array<string, mixed> $config Deprecated and unused; kept for backward compatibility.
+     *        Will be removed in the next major version.
      */
-    public function __construct(
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($config: BC only)
         NodeHealthChecker $healthChecker,
         FailoverManager $failoverManager,
         array $config = []
     ) {
         $this->healthChecker = $healthChecker;
         $this->failoverManager = $failoverManager;
-        $this->config = $config;
     }
 
     /**

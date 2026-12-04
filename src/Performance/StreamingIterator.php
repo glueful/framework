@@ -15,16 +15,18 @@ class StreamingIterator implements \Iterator
     private mixed $currentKey;
     private mixed $currentValue;
     private bool $valid = true;
-    private int $bufferSize;
 
     /**
      * Create a new streaming iterator
      *
      * @param iterable<mixed, mixed> $source The data source to stream
-     * @param int $bufferSize The buffer size for internal operations
+     * @param int $bufferSize Deprecated and unused (the iterator does not buffer); kept for backward
+     *        compatibility. Will be removed in the next major version.
      */
-    public function __construct(\Iterator|\Generator|array|\Traversable $source, int $bufferSize = 100)
-    {
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($bufferSize: BC only)
+        \Iterator|\Generator|array|\Traversable $source,
+        int $bufferSize = 100
+    ) {
         if (is_array($source)) {
             $this->source = new \ArrayIterator($source);
         } elseif ($source instanceof \Traversable) {
@@ -33,7 +35,6 @@ class StreamingIterator implements \Iterator
             throw new \InvalidArgumentException('Source must be an array, Iterator, Generator, or Traversable');
         }
 
-        $this->bufferSize = $bufferSize;
         $this->rewind();
     }
 

@@ -38,7 +38,6 @@ class AuthenticationService
 
     private UserProviderInterface $userProvider;
     private IdentityResolver $identityResolver;
-    private PasswordHasher $passwordHasher;
     private AuthenticationManager $authManager;
     private TokenManager $tokenManager;
     private RefreshTokenStore $refreshTokenStore;
@@ -61,16 +60,16 @@ class AuthenticationService
      * - SessionStore: Unified session persistence and validation (DB + cache)
      * - SessionCacheManager: Manages user session data and caching
      * - UserProviderInterface: Resolves identities + verifies credentials (no concrete store in core)
-     * - PasswordHasher: Handles secure password hashing and verification
      *
      * @param SessionStoreInterface|null $sessionStore Unified session store for JWT handling
      * @param SessionCacheManager|null $sessionCacheManager Session management and caching service
-     * @param PasswordHasher|null $passwordHasher Password hashing and verification service
+     * @param PasswordHasher|null $passwordHasher Deprecated and ignored: credential verification is
+     *        delegated to the bound UserProviderInterface. Will be removed in the next major version.
      * @param ApplicationContext|null $context
      * @throws \RuntimeException If authentication system initialization fails
      * @throws \InvalidArgumentException If any provided dependency has incorrect interface
      */
-    public function __construct(
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($passwordHasher: BC only)
         ?SessionStoreInterface $sessionStore = null,
         ?SessionCacheManager $sessionCacheManager = null,
         ?PasswordHasher $passwordHasher = null,
@@ -92,7 +91,6 @@ class AuthenticationService
             $cache = CacheHelper::createCacheInstance($this->context) ?? new ArrayCacheDriver();
             $this->sessionCacheManager = new SessionCacheManager($cache, $this->context);
         }
-        $this->passwordHasher = $passwordHasher ?? new PasswordHasher();
         // No user store in core: default to the fail-closed provider. The real provider is bound
         // by whatever user store is installed (glueful/users is the first-party one; LDAP/external
         // IdP/custom stores work too). Set before the RefreshService fallback (consumes it).

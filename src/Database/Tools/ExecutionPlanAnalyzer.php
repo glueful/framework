@@ -25,7 +25,6 @@ class ExecutionPlanAnalyzer
      * @var Connection
      */
     private $connection;
-    private ?ApplicationContext $context;
 
        /**
         * @var PDO Active database connection
@@ -36,12 +35,15 @@ class ExecutionPlanAnalyzer
      * Constructor
      *
      * @param Connection $connection Database connection
+     * @param ApplicationContext|null $context Deprecated and unused; kept for backward compatibility.
+     *        Will be removed in the next major version.
      */
-    public function __construct(Connection $connection, ?ApplicationContext $context = null)
-    {
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($context: BC only)
+        Connection $connection,
+        ?ApplicationContext $context = null
+    ) {
         $this->connection = $connection;
         $this->pdo = $connection->getPDO();
-        $this->context = $context;
     }
 
     /**
@@ -624,21 +626,5 @@ class ExecutionPlanAnalyzer
             is_null($value) => \PDO::PARAM_NULL,
             default => \PDO::PARAM_STR
         };
-    }
-
-    /**
-     * Get configuration from database settings
-     *
-     * @param  string $key     Configuration key
-     * @param  mixed  $default Default value if not found
-     * @return mixed Configuration value
-     */
-    private function getConfig(string $key, $default = null)
-    {
-        if ($this->context !== null) {
-            return config($this->context, "database.profiler.{$key}", $default);
-        }
-
-        return $default;
     }
 }

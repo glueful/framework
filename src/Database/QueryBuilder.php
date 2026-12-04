@@ -57,7 +57,8 @@ class QueryBuilder implements QueryBuilderInterface
      * @param QueryModifiersInterface     $queryModifiers     Manages ORDER BY, GROUP BY, HAVING, LIMIT
      * @param TransactionManagerInterface $transactionManager Handles database transactions and savepoints
      * @param QueryExecutorInterface      $queryExecutor      Executes queries and manages database connections
-     * @param ResultProcessorInterface    $resultProcessor    Processes and transforms query results
+     * @param ResultProcessorInterface    $resultProcessor    Deprecated and unused (the executor fetches rows
+     *                                                        itself); kept for BC, removed in the next major
      * @param PaginationBuilderInterface  $paginationBuilder  Handles query pagination and counting
      * @param SoftDeleteHandlerInterface  $softDeleteHandler  Manages soft delete functionality
      * @param QueryValidatorInterface     $queryValidator     Validates table names, fields, and SQL safety
@@ -74,6 +75,7 @@ class QueryBuilder implements QueryBuilderInterface
         private QueryModifiersInterface $queryModifiers,
         private TransactionManagerInterface $transactionManager,
         private QueryExecutorInterface $queryExecutor,
+        // @phpstan-ignore property.onlyWritten (deprecated; stored only so clone() can forward it)
         private ResultProcessorInterface $resultProcessor,
         private PaginationBuilderInterface $paginationBuilder,
         private SoftDeleteHandlerInterface $softDeleteHandler,

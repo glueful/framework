@@ -39,21 +39,21 @@ class CircuitBreaker
     /** @var int Reset timeout in seconds */
     private $resetTimeout;
 
-    /** @var array<string, mixed> Configuration for the circuit */
-    private $config;
-
     /**
      * Initialize circuit breaker
      *
      * @param int $failureThreshold Number of failures before opening circuit
      * @param int $resetTimeout Time in seconds before attempting reset
-     * @param array<string, mixed> $config Additional configuration
+     * @param array<string, mixed> $config Deprecated and unused; kept for backward compatibility.
+     *        Will be removed in the next major version.
      */
-    public function __construct(int $failureThreshold = 5, int $resetTimeout = 60, array $config = [])
-    {
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($config: BC only)
+        int $failureThreshold = 5,
+        int $resetTimeout = 60,
+        array $config = []
+    ) {
         $this->failureThreshold = $failureThreshold;
         $this->resetTimeout = $resetTimeout;
-        $this->config = $config;
     }
 
     /**

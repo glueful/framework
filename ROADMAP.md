@@ -21,6 +21,14 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.101.0 — Anser (Released 2026-12-04)
+- **`FieldSelector` injected without the `field_selection` middleware honours `api.field_selection`**
+  (strict/maxDepth/maxFields/maxItems) instead of hardcoded limits.
+- **PHPStan no longer ignores unused private methods / write-only properties**; the 37 hidden findings
+  are fixed — dead code deleted, BC-only constructor/setter params deprecated for removal in 2.0.
+- `CacheMaintenanceTask` no longer opens an unused cache connection.
+- Notes: minor (deprecations); no configuration or schema changes.
+
 ### 1.100.0 — Angetenar (Released 2026-12-04)
 - **Framework internals log through PSR-3** — ~200 `error_log()` calls now go through the new
   `FrameworkLogger` (container logger, `ErrorLogLogger` fallback) with static messages and context.

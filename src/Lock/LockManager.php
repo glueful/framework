@@ -42,7 +42,7 @@ class LockManager implements LockManagerInterface
         $ttl ??= $this->defaultTtl;
         $symfonyLock = $this->factory->createLock($key, $ttl, $autoRelease ?? true);
 
-        $lock = new Lock($symfonyLock, $resource, $ttl);
+        $lock = new Lock($symfonyLock, $resource);
         $this->locks[$resource] = $lock;
 
         $this->logger->debug('Lock created', [

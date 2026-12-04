@@ -12,7 +12,6 @@ use Glueful\Queue\Failed\FailedJobProvider;
 use Glueful\Queue\QueuePayloadSigner;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
-use Glueful\Database\Schema\Interfaces\SchemaBuilderInterface;
 use Glueful\Helpers\Utils;
 
 /**
@@ -42,9 +41,6 @@ class DatabaseQueue implements QueueDriverInterface, FailedJobStore
 {
     /** @var Connection Database connection */
     private Connection $db;
-
-    /** @var SchemaBuilderInterface Schema builder for table creation */
-    private SchemaBuilderInterface $schema;
 
     /** @var string Queue jobs table name */
     private string $table;
@@ -93,7 +89,6 @@ class DatabaseQueue implements QueueDriverInterface, FailedJobStore
     {
         $this->context = $config['context'] ?? null;
         $this->db = Connection::fromContext($this->context);
-        $this->schema = $this->db->getSchemaBuilder();
         $this->table = (string) $this->getConfig('queue.connections.database.table', 'queue_jobs');
         $this->failedTable = (string) $this->getConfig('queue.connections.database.failed_table', 'queue_failed_jobs');
         $this->retryAfter = (int) $this->getConfig('queue.connections.database.retry_after', 90);

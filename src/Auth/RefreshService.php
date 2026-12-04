@@ -12,9 +12,13 @@ use Glueful\Logging\FrameworkLogger;
 
 class RefreshService
 {
-    public function __construct(
+    /**
+     * @param SessionRepository $sessionRepository Deprecated and unused; kept for constructor
+     *        backward compatibility. Will be removed in the next major version.
+     */
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($sessionRepository: BC only)
         private readonly RefreshTokenRepository $refreshTokenRepository,
-        private readonly SessionRepository $sessionRepository,
+        SessionRepository $sessionRepository,
         private readonly AccessTokenIssuer $accessTokenIssuer,
         private readonly ProviderTokenIssuer $providerTokenIssuer,
         private readonly SessionStateCache $sessionStateCache,

@@ -8,9 +8,14 @@ use Psr\Container\ContainerInterface;
 
 final class TaggedIteratorDefinition implements DefinitionInterface
 {
-    /** @param array<int, array{service:string, priority:int}> $tagged */
-    public function __construct(private string $id, private array $tagged)
-    {
+    /**
+     * @param string $id Service id; accepted for a uniform `new XDefinition($id, ...)` shape, not stored.
+     * @param array<int, array{service:string, priority:int}> $tagged
+     */
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($id: uniform definition signature)
+        string $id,
+        private array $tagged
+    ) {
     }
 
     /** @return array<mixed> */

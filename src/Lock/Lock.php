@@ -8,10 +8,14 @@ use Symfony\Component\Lock\LockInterface as SymfonyLockInterface;
 
 class Lock implements LockInterface
 {
-    public function __construct(
+    /**
+     * @param float|null $ttl Deprecated and unused (the TTL is applied to the underlying Symfony lock);
+     *        kept for backward compatibility. Will be removed in the next major version.
+     */
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($ttl: BC only)
         private SymfonyLockInterface $lock,
         private string $key,
-        private ?float $ttl = null
+        ?float $ttl = null
     ) {
     }
 

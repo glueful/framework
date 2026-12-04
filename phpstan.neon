@@ -28,10 +28,10 @@ parameters:
         # Logging and error handling
         - '#Constructor of class Glueful\\Logging\\LogManager has an unused parameter \$logFile\.#'
         - '#Variable \$messageStr might not be defined\.#'
-        
-        # Development/unused methods (may be used by extensions or future features)
-        - '#Method Glueful\\[a-zA-Z0-9\\_]+::[a-zA-Z0-9_]+\(\) is unused\.#'
-        - '#Property .* is never read, only written\.#'
+
+        # Deprecated Projector limit params kept for BC (effective limits live on FieldSelector);
+        # four of them, so an inline @phpstan-ignore would exceed the 120-char line limit
+        - '#Constructor of class Glueful\\Support\\FieldSelection\\Projector has an unused parameter \$(strictDefault|maxDepthDefault|maxFieldsDefault|maxItemsDefault)\.#'
         
         # PSR-3 LoggerInterface compatibility - array type specifications
         - '#Method Glueful\\Logging\\LogManager::[a-zA-Z]+\(\) has parameter \$context with no value type specified in iterable type array\.#'

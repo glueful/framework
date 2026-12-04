@@ -25,13 +25,20 @@ final class Projector
 
     private FieldSelectionMetrics $metrics;
 
-    /** @param array<string,string[]> $whitelist */
+    /**
+     * $strictDefault, $maxDepthDefault, $maxFieldsDefault and $maxItemsDefault are deprecated and
+     * unused: the effective limits live on the FieldSelector (built from config by the router /
+     * FieldSelectionMiddleware). They are kept for backward compatibility and will be removed in
+     * the next major version (unused-parameter errors are ignored in phpstan.neon).
+     *
+     * @param array<string,string[]> $whitelist
+     */
     public function __construct(
         private readonly array $whitelist = [],
-        private readonly bool $strictDefault = false,
-        private readonly int $maxDepthDefault = 6,
-        private readonly int $maxFieldsDefault = 200,
-        private readonly int $maxItemsDefault = 1000,
+        bool $strictDefault = false,
+        int $maxDepthDefault = 6,
+        int $maxFieldsDefault = 200,
+        int $maxItemsDefault = 1000,
         ?FieldSelectionMetrics $metrics = null
     ) {
         $this->metrics = $metrics ?? FieldSelectionMetrics::getInstance();
