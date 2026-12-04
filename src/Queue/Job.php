@@ -8,6 +8,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Helpers\Utils;
 use Glueful\Http\Exceptions\Domain\BusinessLogicException;
 use Glueful\Http\Exceptions\Domain\DatabaseException;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Security\SecureSerializer;
 
 /**
@@ -97,7 +98,10 @@ abstract class Job implements JobInterface
     public function failed(\Exception $exception): void
     {
         // Default implementation - can be overridden
-        error_log("Job {$this->uuid} failed: " . $exception->getMessage());
+        FrameworkLogger::for($this->context)->error(
+            'Job failed',
+            ['job' => $this->uuid, 'error' => $exception->getMessage()]
+        );
     }
 
     /**

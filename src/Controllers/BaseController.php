@@ -18,6 +18,7 @@ use Glueful\Validation\ValidationException;
 use Glueful\Serialization\Serializer;
 use Glueful\Serialization\Context\SerializationContext;
 use Symfony\Component\HttpFoundation\Request;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Base Controller
@@ -500,7 +501,12 @@ abstract class BaseController implements \Glueful\Contracts\ContextAwareInterfac
         }
 
         // Log the exception for debugging
-        error_log("Controller exception: " . $e->getMessage() . " in " . $e->getFile() . ":" . $e->getLine());
+        FrameworkLogger::for($this->context)->error('Controller exception', [
+            'exception' => get_class($e),
+            'error' => $e->getMessage(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+        ]);
 
         return $this->serverError('An unexpected error occurred');
     }

@@ -13,6 +13,8 @@ use Glueful\Notifications\Services\NotificationDispatcher;
 use Glueful\Routing\RouteSwitches;
 use Glueful\Routing\Router;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use ReflectionClass;
 
@@ -140,12 +142,13 @@ abstract class ServiceProvider
             require $real; // executes the routes file
             self::$loadedRoutes[$real] = true;
         } catch (\Throwable $e) {
-            // Log and continue in production; rethrow in non‑production for fast feedback
-            error_log('[Extensions] Failed to load routes from ' . $real . ': ' . $e->getMessage());
-            $env = (string) ($_ENV['APP_ENV'] ?? (getenv('APP_ENV') !== false ? getenv('APP_ENV') : 'production'));
-            if ($env !== 'production') {
-                throw $e;
-            }
+            // Fail-fast in every environment, like the rest of boot: an extension whose routes
+            // file failed must not run with its routes silently missing.
+            $this->logger()->error(
+                '[Extensions] Failed to load routes',
+                ['file' => $real, 'error' => $e->getMessage()]
+            );
+            throw $e;
         }
     }
 
@@ -353,6 +356,19 @@ abstract class ServiceProvider
             ->where('rest', '.+');
     }
 
+    /** The container's PSR-3 logger when bound, else the error_log fallback. */
+    private function logger(): LoggerInterface
+    {
+        if ($this->app->has(LoggerInterface::class)) {
+            $logger = $this->app->get(LoggerInterface::class);
+            if ($logger instanceof LoggerInterface) {
+                return $logger;
+            }
+        }
+
+        return FrameworkLogger::for(null);
+    }
+
     /** Emit a boot-time warning through the container's logger when available. */
     private function logFrontendWarning(string $message): void
     {
@@ -433,7 +449,10 @@ abstract class ServiceProvider
                     $command = \Glueful\Console\CommandFactory::make($this->app, $class);
                     $console->addCommand($command);
                 } catch (\Throwable $e) {
-                    error_log("[Extensions] Failed to register command {$class}: " . $e->getMessage());
+                    $this->logger()->warning(
+                        '[Extensions] Failed to register command',
+                        ['command' => $class, 'error' => $e->getMessage()]
+                    );
                 }
             }
             return;

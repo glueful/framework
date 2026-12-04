@@ -11,6 +11,7 @@ use Glueful\Interfaces\Permission\RbacPermissionProviderInterface;
 use Glueful\Queue\QueueManager;
 use Glueful\Events\EventService;
 use Glueful\Events\Auth\SessionCachedEvent;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Session Cache Management System
@@ -207,7 +208,9 @@ class SessionCacheManager
                 }
             } catch (\Throwable $e) {
                 // Do not break session creation if event dispatch fails
-                error_log('SessionCachedEvent dispatch failed: ' . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning('SessionCachedEvent dispatch failed', [
+                    'error' => $e->getMessage(),
+                ]);
             }
 
             return true;
@@ -643,7 +646,10 @@ class SessionCacheManager
             ]);
         } catch (\Throwable $e) {
             // Log error but don't fail session creation
-            error_log("Failed to load permissions for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to load permissions for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return array_merge($userData, [
             'permissions' => [],
             'roles' => [],
@@ -686,7 +692,10 @@ class SessionCacheManager
 
             return [];
         } catch (\Throwable $e) {
-            error_log("Failed to load permissions for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to load permissions for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return [];
         }
     }
@@ -725,7 +734,9 @@ class SessionCacheManager
                     }
                 } catch (\Throwable $e) {
                     // Log error and continue to fallbacks
-                    error_log("Failed to load roles via RoleService: " . $e->getMessage());
+                    FrameworkLogger::for($this->context)->warning('Failed to load roles via RoleService', [
+                        'error' => $e->getMessage(),
+                    ]);
                 }
             }
 
@@ -744,7 +755,9 @@ class SessionCacheManager
                     }
                 } catch (\Throwable $e) {
                     // Log error and continue to fallbacks
-                    error_log("Failed to load roles via UserRoleRepository: " . $e->getMessage());
+                    FrameworkLogger::for($this->context)->warning('Failed to load roles via UserRoleRepository', [
+                        'error' => $e->getMessage(),
+                    ]);
                 }
             }
 
@@ -763,7 +776,10 @@ class SessionCacheManager
             // 5. Graceful fallback - return empty array if no role system available
             return [];
         } catch (\Throwable $e) {
-            error_log("Failed to load roles for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to load roles for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return [];
         }
     }
@@ -781,7 +797,10 @@ class SessionCacheManager
             $cacheKey = self::PERMISSION_CACHE_PREFIX . $userUuid;
             return $this->cache->set($cacheKey, $permissions, self::PERMISSIONS_TTL);
         } catch (\Throwable $e) {
-            error_log("Failed to cache permissions for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to cache permissions for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }
@@ -799,7 +818,10 @@ class SessionCacheManager
             $cacheKey = self::PERMISSION_CACHE_PREFIX . $userUuid;
             return $this->cache->get($cacheKey);
         } catch (\Throwable $e) {
-            error_log("Failed to get cached permissions for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to get cached permissions for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return null;
         }
     }
@@ -852,7 +874,10 @@ class SessionCacheManager
 
             return $success;
         } catch (\Throwable $e) {
-            error_log("Failed to invalidate permissions for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to invalidate permissions for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }
@@ -881,7 +906,10 @@ class SessionCacheManager
             $refreshKey = "permission_refresh:{$userUuid}";
             $this->cache->set($refreshKey, $token, 300); // 5 minutes
         } catch (\Throwable $e) {
-            error_log("Failed to queue permission refresh for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to queue permission refresh for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 
@@ -929,7 +957,10 @@ class SessionCacheManager
 
             return false;
         } catch (\Throwable $e) {
-            error_log("Failed to refresh permissions in session for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to refresh permissions in session for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }
@@ -961,7 +992,10 @@ class SessionCacheManager
             // Also invalidate the separate permission cache
             $this->invalidateUserPermissions($userUuid);
         } catch (\Throwable $e) {
-            error_log("Failed to refresh permissions for all sessions of user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to refresh permissions for all sessions of user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
         }
 
         return $updatedSessions;
@@ -1008,7 +1042,10 @@ class SessionCacheManager
 
             return $sessions;
         } catch (\Throwable $e) {
-            error_log("Failed to find sessions for user {$userUuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to find sessions for user', [
+                'user_uuid' => $userUuid,
+                'error' => $e->getMessage(),
+            ]);
             return [];
         }
     }
@@ -1148,7 +1185,9 @@ class SessionCacheManager
                     $this->cacheUserPermissions($userUuid, $permissions);
                 }
             } catch (\Throwable $e) {
-                error_log("Failed to refresh permissions for optimized session: " . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning('Failed to refresh permissions for optimized session', [
+                    'error' => $e->getMessage(),
+                ]);
                 // Return session with potentially stale permissions rather than failing
             }
         }
@@ -1202,7 +1241,9 @@ class SessionCacheManager
                     }
                 }
             } catch (\Throwable $e) {
-                error_log("Failed to batch load permissions: " . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning('Failed to batch load permissions', [
+                    'error' => $e->getMessage(),
+                ]);
                 // Fill missing with empty arrays
                 foreach ($missing as $userUuid) {
                     $results[$userUuid] = [];
@@ -1267,7 +1308,10 @@ class SessionCacheManager
 
             return $this->batchGetSessions($sessionIds);
         } catch (\Throwable $e) {
-            error_log("Failed to get sessions for provider {$provider}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to get sessions for provider', [
+                'provider' => $provider,
+                'error' => $e->getMessage(),
+            ]);
             return [];
         }
     }
@@ -1300,7 +1344,9 @@ class SessionCacheManager
 
             return $this->cache->set($indexKey, array_values($sessionIds), self::DEFAULT_TTL);
         } catch (\Throwable $e) {
-            error_log("Failed to remove session from provider index: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to remove session from provider index', [
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }

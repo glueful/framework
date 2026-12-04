@@ -13,6 +13,7 @@ use Glueful\Http\Response;
 use Glueful\Storage\StorageManager;
 use Glueful\Storage\PathGuard;
 use Glueful\Extensions\ExtensionManager;
+use Glueful\Logging\FrameworkLogger;
 
 class ConfigController extends BaseController
 {
@@ -601,7 +602,9 @@ class ConfigController extends BaseController
             }
         } catch (\Exception $e) {
             // Log error but don't fail the entire operation
-            error_log("Error loading extension configs: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Error loading extension configs', [
+                'error' => $e->getMessage(),
+            ]);
         }
 
         return $configs;
@@ -768,7 +771,9 @@ class ConfigController extends BaseController
             }
             return true;
         } catch (\Exception $e) {
-            error_log("Config name validation error: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Config name validation error', [
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }
@@ -937,7 +942,9 @@ class ConfigController extends BaseController
             @copy($filePath, $backupPath);
         } catch (\Throwable $e) {
             // Non-fatal: log and continue
-            error_log('Failed to create config backup: ' . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Failed to create config backup', [
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 

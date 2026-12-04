@@ -12,6 +12,7 @@ use Psr\Http\Server\MiddlewareInterface as Psr15Middleware;
 use Glueful\Http\Cors;
 use Glueful\Http\Response as ApiResponse;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 class Router
 {
@@ -184,10 +185,10 @@ class Router
             return;
         }
 
-        error_log(
-            '[Router] Unprefixed route registered: ' . $path
-            . ' (expected prefix: ' . $prefix . ')'
-        );
+        FrameworkLogger::for($this->getContext())->warning('[Router] Unprefixed route registered', [
+            'path' => $path,
+            'expected_prefix' => $prefix,
+        ]);
     }
 
     // Apply group prefixes from nested groups

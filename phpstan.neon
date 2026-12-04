@@ -13,8 +13,6 @@ parameters:
     paths:
         - src
         - config
-    excludePaths:
-        - src/helpers.php  # Global helper functions with dynamic signatures
     
     # Enable proper autoloading
     bootstrapFiles:

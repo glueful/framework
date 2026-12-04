@@ -8,6 +8,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
 use Glueful\Helpers\Utils;
 use Glueful\Lock\LockManagerInterface;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\JobHandlerResolver;
 use Glueful\Queue\QueuePayloadSigner;
 use Symfony\Component\Lock\Exception\LockConflictedException;
@@ -248,8 +249,13 @@ class JobScheduler
                         isset($job['schedule']) ? (string) $job['schedule'] : null
                     );
             } catch (\Throwable $e) {
-                error_log("Refusing to run scheduled job handler '{$handlerClass}': " . $e->getMessage());
-                return false;
+                // Refusing a handler is a failed run, not a successful one: throw so the run is
+                // recorded as failed and next_run is not advanced as if the job had done its work.
+                throw new \RuntimeException(
+                    "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
+                    0,
+                    $e
+                );
             }
 
             // The handler class name comes from a stored row — gate it through the resolver
@@ -257,16 +263,20 @@ class JobScheduler
             try {
                 $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $this->context);
             } catch (\Throwable $e) {
-                error_log("Refusing to run scheduled job handler '{$handlerClass}': " . $e->getMessage());
-                return false;
+                // Refusing a handler is a failed run, not a successful one: throw so the run is
+                // recorded as failed and next_run is not advanced as if the job had done its work.
+                throw new \RuntimeException(
+                    "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
+                    0,
+                    $e
+                );
             }
 
             if (method_exists($handler, 'handle')) {
                 return $handler->handle($parameters);
             }
 
-            error_log("Job handler '{$handlerClass}' has no handle() method");
-            return false;
+            throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
         };
     }
 
@@ -293,7 +303,10 @@ class JobScheduler
                 ];
             }
         } catch (\Exception $e) {
-            error_log("Failed to load jobs from database: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning(
+                'Failed to load scheduled jobs from database',
+                ['error' => $e->getMessage()]
+            );
         }
     }
 
@@ -342,22 +355,40 @@ class JobScheduler
                     ]);
             }
         } catch (\Exception $e) {
-            error_log("Failed to record job execution: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning(
+                'Failed to record scheduled job execution',
+                ['job' => $jobUuid, 'error' => $e->getMessage()]
+            );
         }
     }
 
     /**
      * Run all jobs that are due at the current time.
+     *
+     * A failing job does not stop the others: each failure is logged and recorded against the
+     * job (executeJob() does both), and the tick moves on to the next due job.
+     *
+     * @return list<array{job: string, ok: bool, error: string|null}> One entry per due job
      */
-    public function runDueJobs(): void
+    public function runDueJobs(): array
     {
         $now = new DateTime();
 
+        $results = [];
         foreach ($this->jobs as $job) {
-            if ((new CronExpression($job['schedule']))->isDue($now)) {
+            if (!(new CronExpression($job['schedule']))->isDue($now)) {
+                continue;
+            }
+            $name = (string) ($job['name'] ?? 'unknown');
+            try {
                 $this->runJobWithLock($job);
+                $results[] = ['job' => $name, 'ok' => true, 'error' => null];
+            } catch (\Throwable $e) {
+                $results[] = ['job' => $name, 'ok' => false, 'error' => $e->getMessage()];
             }
         }
+
+        return $results;
     }
 
     /**
@@ -374,20 +405,28 @@ class JobScheduler
 
         // Skip if no lock manager available
         if ($this->lockManager === null) {
-            $this->log("No lock manager available, running job '{$jobName}' without locking", 'warning');
+            $this->log(
+                'No lock manager available, running scheduled job without locking',
+                'warning',
+                ['job' => $jobName]
+            );
             return $this->executeJob($job);
         }
 
         try {
             return $this->lockManager->executeWithLock($lockResource, function () use ($job, $jobName) {
-                $this->log("🔒 Acquired lock for scheduled job: {$jobName}");
+                $this->log('Acquired lock for scheduled job', 'debug', ['job' => $jobName]);
                 return $this->executeJob($job);
             }, $lockTtl);
         } catch (LockConflictedException $e) {
-            $this->log("⏳ Job '{$jobName}' is already running on another process - skipping", 'info');
+            $this->log(
+                'Scheduled job is already running on another process; skipping',
+                'info',
+                ['job' => $jobName]
+            );
             return null;
         } catch (\Throwable $e) {
-            $this->log("❌ Lock error for job '{$jobName}': " . $e->getMessage(), 'error');
+            $this->log('Lock error for scheduled job', 'error', ['job' => $jobName, 'error' => $e->getMessage()]);
 
             // Record the error if job has a UUID
             if (isset($job['uuid'])) {
@@ -413,7 +452,7 @@ class JobScheduler
             $result = call_user_func($job['callback']);
             $executionTime = round((microtime(true) - $startTime) * 1000, 2);
 
-            $this->log("✅ Executed job: {$jobName} (took {$executionTime}ms)");
+            $this->log('Executed scheduled job', 'info', ['job' => $jobName, 'duration_ms' => $executionTime]);
 
             // Record successful execution in database if job has an ID
             if (isset($job['uuid'])) {
@@ -422,7 +461,7 @@ class JobScheduler
 
             return $result;
         } catch (\Throwable $e) {
-            $this->log("❌ Error in job '{$jobName}': " . $e->getMessage(), 'error');
+            $this->log('Error in scheduled job', 'error', ['job' => $jobName, 'error' => $e->getMessage()]);
 
             // Record execution error in database if job has an ID
             if (isset($job['uuid'])) {
@@ -435,27 +474,35 @@ class JobScheduler
 
     /**
      * Run all registered jobs manually (ignoring schedule).
+     *
+     * @return list<array{job: string, ok: bool, error: string|null}> One entry per job
      */
-    public function runAllJobs(): void
+    public function runAllJobs(): array
     {
+        $results = [];
         foreach ($this->jobs as $job) {
+            $name = (string) ($job['name'] ?? 'unknown');
             try {
                 $result = call_user_func($job['callback']);
-                $this->log("Executed job: {$job['name']}");
+                $this->log('Executed scheduled job', 'info', ['job' => $name]);
 
                 // Record execution in database if job has an ID
                 if (isset($job['uuid'])) {
                     $this->recordJobExecution($job['uuid'], true, $result);
                 }
+                $results[] = ['job' => $name, 'ok' => true, 'error' => null];
             } catch (\Throwable $e) {
-                $this->log("Error in job '{$job['name']}': " . $e->getMessage(), 'error');
+                $this->log('Error in scheduled job', 'error', ['job' => $name, 'error' => $e->getMessage()]);
 
                 // Record execution error in database
                 if (isset($job['uuid'])) {
                     $this->recordJobExecution($job['uuid'], false, $e->getMessage());
                 }
+                $results[] = ['job' => $name, 'ok' => false, 'error' => $e->getMessage()];
             }
         }
+
+        return $results;
     }
 
     /**
@@ -479,7 +526,11 @@ class JobScheduler
 
                     return $result;
                 } catch (\Throwable $e) {
-                    $this->log("Error in job '{$job['name']}': " . $e->getMessage(), 'error');
+                    $this->log(
+                        'Error in scheduled job',
+                        'error',
+                        ['job' => $job['name'], 'error' => $e->getMessage()]
+                    );
 
                     // Record execution error in database if job has a UUID
                     if (isset($job['uuid'])) {
@@ -506,7 +557,7 @@ class JobScheduler
         try {
             $coreJobs = require $configFile;
             if (!isset($coreJobs['jobs']) || !is_array($coreJobs['jobs'])) {
-                $this->log('Invalid schedule configuration format', 'warning');
+                $this->log('Invalid schedule configuration format', 'warning', ['file' => $configFile]);
                 return;
             }
             // error_log('Core jobs: ' . json_encode($coreJobs['jobs']));
@@ -518,13 +569,21 @@ class JobScheduler
 
                 // Skip jobs with missing required fields
                 if (!isset($job['name']) || !isset($job['schedule']) || !isset($job['handler_class'])) {
-                    $this->log('Skipping job with missing required fields: ' . ($job['name'] ?? 'unnamed'), 'warning');
+                    $this->log(
+                        'Skipping scheduled job with missing required fields',
+                        'warning',
+                        ['job' => $job['name'] ?? 'unnamed']
+                    );
                     continue;
                 }
 
                 // Validate handler class existence
                 if (!class_exists($job['handler_class'])) {
-                    $this->log("Skipping job '{$job['name']}': Handler class not found", 'warning');
+                    $this->log(
+                        'Skipping scheduled job: handler class not found',
+                        'warning',
+                        ['job' => $job['name'], 'handler' => $job['handler_class']]
+                    );
                     continue;
                 }
 
@@ -549,22 +608,24 @@ class JobScheduler
                         try {
                             $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $this->context);
                         } catch (\Throwable $e) {
-                            error_log("Refusing to run scheduled job handler '{$handlerClass}': " . $e->getMessage());
-                            return false;
+                            throw new \RuntimeException(
+                                "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
+                                0,
+                                $e
+                            );
                         }
 
                         if (method_exists($handler, 'handle')) {
                             return $handler->handle($parameters);
                         }
 
-                        error_log("Job handler '{$handlerClass}' has no handle() method");
-                        return false;
+                        throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
                     }, $job['name']);
                 }
             }
             // error_log('Core jobs loaded successfully:'.json_encode($coreJobs['jobs']));
         } catch (\Exception $e) {
-            $this->log('Failed to load jobs from config: ' . $e->getMessage(), 'error');
+            $this->log('Failed to load scheduled jobs from config', 'error', ['error' => $e->getMessage()]);
         }
     }
 
@@ -595,15 +656,15 @@ class JobScheduler
     }
 
     /**
-     * Log job execution results.
+     * Log scheduler activity through the application's PSR-3 logger (never stdout).
      *
-     * @param string $message Log message
-     * @param string $level   Log level (info, error)
+     * @param string $message Log message (static text; dynamic values go in $context)
+     * @param string $level   PSR-3 log level
+     * @param array<string, mixed> $context Log context
      */
-    protected function log(string $message, string $level = 'info'): void
+    protected function log(string $message, string $level = 'info', array $context = []): void
     {
-        $timestamp = (new DateTime())->format('Y-m-d H:i:s');
-        echo "[$timestamp] [$level] $message" . PHP_EOL;
+        FrameworkLogger::for($this->context)->log($level, $message, $context);
     }
 
     public static function getInstance(): JobScheduler

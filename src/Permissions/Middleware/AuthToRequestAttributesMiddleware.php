@@ -8,6 +8,7 @@ use Glueful\Routing\RouteMiddleware;
 use Glueful\Http\RequestUserContext;
 use Glueful\Auth\UserIdentity;
 use Symfony\Component\HttpFoundation\Request;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Auth To Request Attributes Middleware
@@ -110,7 +111,9 @@ final class AuthToRequestAttributesMiddleware implements RouteMiddleware
             $request->attributes->set('route.params', $routeParams);
         } catch (\Throwable $e) {
             // Log error but proceed without attributes for security
-            error_log('AuthToRequestAttributesMiddleware error: ' . $e->getMessage());
+            FrameworkLogger::for(null)->warning('AuthToRequestAttributesMiddleware error', [
+                'error' => $e->getMessage(),
+            ]);
         }
 
         return $request;

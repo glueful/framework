@@ -9,16 +9,21 @@ use Psr\EventDispatcher\ListenerProviderInterface;
 use Psr\EventDispatcher\StoppableEventInterface;
 use Glueful\Events\Tracing\EventTracerInterface;
 use Glueful\Events\Tracing\NullEventTracer;
+use Glueful\Logging\FrameworkLogger;
+use Psr\Log\LoggerInterface;
 
 final class EventDispatcher implements EventDispatcherInterface
 {
     private EventTracerInterface $tracer;
+    private LoggerInterface $logger;
 
     public function __construct(
         private ListenerProviderInterface $provider,
-        ?EventTracerInterface $tracer = null
+        ?EventTracerInterface $tracer = null,
+        ?LoggerInterface $logger = null
     ) {
         $this->tracer = $tracer ?? new NullEventTracer();
+        $this->logger = $logger ?? FrameworkLogger::for(null);
     }
 
     public function dispatch(object $event): object
@@ -132,12 +137,11 @@ final class EventDispatcher implements EventDispatcherInterface
 
     private function reportListenerError(object $event, \Throwable $e): void
     {
-        error_log(sprintf(
-            'Event listener failed for %s: %s in %s:%d',
-            $event::class,
-            $e->getMessage(),
-            $e->getFile(),
-            $e->getLine()
-        ));
+        $this->logger->error('Event listener failed for {event}', [
+            'event' => $event::class,
+            'error' => $e->getMessage(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+        ]);
     }
 }

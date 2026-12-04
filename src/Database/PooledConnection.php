@@ -6,6 +6,7 @@ namespace Glueful\Database;
 
 use PDO;
 use Glueful\Http\Exceptions\Domain\DatabaseException;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * PooledConnection
@@ -188,7 +189,10 @@ class PooledConnection
                 $this->pool->release($this);
             } catch (\Exception $e) {
                 // Log but don't throw in destructor
-                error_log('Failed to release connection to pool: ' . $e->getMessage());
+                FrameworkLogger::for(null)->warning(
+                    'Failed to release connection to pool',
+                    ['connection' => $this->id, 'error' => $e->getMessage()]
+                );
             }
         }
     }

@@ -6,6 +6,7 @@ namespace Glueful\Extensions;
 
 use Psr\Container\ContainerInterface;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Permissions\Catalog\Permission;
 use Glueful\Permissions\Catalog\PermissionRegistry;
 use Glueful\Interfaces\Permission\PermissionStandards;
@@ -612,7 +613,7 @@ final class ExtensionManager
                 };
             }
         } else {
-            error_log('[Extensions] ' . $message);
+            FrameworkLogger::for(null)->log($level, '[Extensions] ' . $message, $context);
         }
     }
 

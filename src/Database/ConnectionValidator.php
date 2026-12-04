@@ -7,6 +7,7 @@ namespace Glueful\Database;
 use Glueful\Services\HealthService;
 use Glueful\Http\Exceptions\Domain\DatabaseException;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Database Connection Validator
@@ -97,7 +98,10 @@ class ConnectionValidator
 
         // Handle validation failure
         if (!$isAvailable && $errorMessage !== null) {
-            error_log($errorMessage);
+            FrameworkLogger::for($context)->warning(
+                'Database connection validation failed',
+                ['error' => $healthData['message'] ?? $errorMessage]
+            );
 
             if ($throwOnFailure) {
                 throw new DatabaseException($errorMessage);
@@ -105,7 +109,7 @@ class ConnectionValidator
 
             // Enable graceful degradation if not throwing
             if (self::$gracefulDegradationEnabled) {
-                self::enableGracefulDegradation($healthData);
+                self::enableGracefulDegradation($healthData, $context);
             }
         }
 
@@ -124,26 +128,21 @@ class ConnectionValidator
      * Enable graceful degradation mode
      * @param array<string, mixed> $healthData
      */
-    private static function enableGracefulDegradation(array $healthData): void
+    private static function enableGracefulDegradation(array $healthData, ?ApplicationContext $context = null): void
     {
         // Set environment flag for graceful degradation
         $_ENV['GRACEFUL_DEGRADATION_MODE'] = 'true';
 
-        // Log degradation activation
-        error_log("Graceful degradation mode activated due to database unavailability");
-
-        // Notify monitoring systems
-        $degradationEvent = json_encode(
+        // Log degradation activation (the structured context doubles as the monitoring event)
+        FrameworkLogger::for($context)->warning(
+            'Graceful degradation mode activated due to database unavailability',
             [
-            'event' => 'graceful_degradation_activated',
-            'reason' => 'database_unavailable',
-            'details' => $healthData,
-            'timestamp' => date('c')
+                'event' => 'graceful_degradation_activated',
+                'reason' => 'database_unavailable',
+                'details' => $healthData,
+                'timestamp' => date('c'),
             ]
         );
-        if ($degradationEvent !== false) {
-            error_log($degradationEvent);
-        }
     }
 
     /**
@@ -172,7 +171,10 @@ class ConnectionValidator
 
             // Log slow connections
             if ($responseTime > 1000) { // Over 1 second
-                error_log("Slow database connection detected: {$responseTime}ms");
+                FrameworkLogger::for($context)->warning(
+                    'Slow database connection detected',
+                    ['response_time_ms' => round($responseTime, 2)]
+                );
             }
 
             return $result;

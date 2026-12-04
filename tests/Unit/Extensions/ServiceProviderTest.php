@@ -74,6 +74,36 @@ class ServiceProviderTest extends TestCase
         $this->assertTrue(true);
     }
 
+    public function testARoutesFileThatThrowsStopsTheBootInProduction(): void
+    {
+        $router = $this->createMock(Router::class);
+        $this->container->method('has')->willReturnCallback(static fn(string $id): bool => $id === Router::class);
+        $this->container->method('get')->willReturn($router);
+
+        $provider = new TestServiceProvider($this->container);
+        $routesFile = tempnam(sys_get_temp_dir(), 'test_routes_');
+        file_put_contents($routesFile, '<?php throw new \\RuntimeException("routes boom");');
+
+        $previousEnv = $_ENV['APP_ENV'] ?? null;
+        $_ENV['APP_ENV'] = 'production';
+        $previousLog = ini_set('error_log', '/dev/null');
+        try {
+            $method = (new \ReflectionClass($provider))->getMethod('loadRoutesFrom');
+            // Production used to log this and carry on with the extension's routes missing.
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('routes boom');
+            $method->invoke($provider, $routesFile);
+        } finally {
+            ini_set('error_log', (string) $previousLog);
+            if ($previousEnv === null) {
+                unset($_ENV['APP_ENV']);
+            } else {
+                $_ENV['APP_ENV'] = $previousEnv;
+            }
+            unlink($routesFile);
+        }
+    }
+
     public function testLoadMigrationsFromWithValidDirectory(): void
     {
         $migrationManager = $this->createMock(MigrationManager::class);

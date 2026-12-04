@@ -1179,7 +1179,7 @@ final class SQLiteTableRebuilderTest extends TestCase
         $after = $introspector->snapshot('t');
         $this->assertSame(
             [
-                't_a_index' => 'CREATE INDEX "t_a_index" ON "t" ("a")',
+                't_a_index' => 'CREATE INDEX `t_a_index` ON `t` (`a`)',
                 't_a_len' => 'CREATE INDEX t_a_len ON t (LENGTH("a"))',
                 't_b_len' => 'CREATE INDEX t_b_len ON t (LENGTH("b"))',
             ],

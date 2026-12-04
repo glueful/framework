@@ -7,6 +7,7 @@ namespace Glueful\Tests\Unit\Database;
 use Glueful\Database\ConnectionPool;
 use Glueful\Database\PooledConnection;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 /**
  * Regression: releasing a pooled connection that was left mid-transaction must roll
@@ -69,15 +70,65 @@ final class ConnectionPoolReleaseTest extends TestCase
         self::assertContains('DISCARD ALL', $pdo->execLog, 'PostgreSQL release should DISCARD ALL session state');
     }
 
-    public function test_release_issues_mysql_reset_connection_session_reset(): void
+    public function test_release_issues_no_session_reset_statement_for_mysql(): void
     {
+        // MySQL's reset is the COM_RESET_CONNECTION protocol command, which PDO does not
+        // expose; "RESET CONNECTION" is not SQL and would fail with a syntax error.
         [$pool, $pdo] = $this->poolWithFakePdo('mysql');
         $connection = new PooledConnection($pdo, $pool);
         $this->setPrivate($pool, 'activeConnections', [$connection->getId() => $connection]);
 
         $pool->release($connection);
 
-        self::assertContains('RESET CONNECTION', $pdo->execLog, 'MySQL release should RESET CONNECTION');
+        self::assertNotContains('RESET CONNECTION', $pdo->execLog);
+    }
+
+    public function test_a_transient_reset_failure_discards_the_connection_but_keeps_reset_on(): void
+    {
+        [$pool, $pdo] = $this->poolWithFakePdo('pgsql');
+        $pdo->failDiscardWith = '08006'; // connection_failure
+        $connection = new PooledConnection($pdo, $pool);
+        $this->setPrivate($pool, 'activeConnections', [$connection->getId() => $connection]);
+
+        $pool->release($connection);
+
+        self::assertFalse($connection->isHealthy(), 'a connection whose reset failed must be retired');
+        self::assertFalse(
+            $this->getPrivate($pool, 'sessionResetUnsupported'),
+            'one failed reset must not turn session reset off for the whole pool'
+        );
+    }
+
+    public function test_an_unsupported_reset_statement_disables_reset_and_keeps_the_connection(): void
+    {
+        [$pool, $pdo] = $this->poolWithFakePdo('pgsql');
+        $pdo->failDiscardWith = '0A000'; // feature_not_supported
+        $connection = new PooledConnection($pdo, $pool);
+        $this->setPrivate($pool, 'activeConnections', [$connection->getId() => $connection]);
+
+        $pool->release($connection);
+
+        self::assertTrue($this->getPrivate($pool, 'sessionResetUnsupported'));
+        self::assertTrue($connection->isHealthy(), 'an unsupported statement says nothing about the connection');
+
+        // Later releases skip the statement instead of failing it again.
+        $pdo->execLog = [];
+        $second = new PooledConnection($pdo, $pool);
+        $this->setPrivate($pool, 'activeConnections', [$second->getId() => $second]);
+        $pool->release($second);
+        self::assertNotContains('DISCARD ALL', $pdo->execLog);
+    }
+
+    public function test_a_failed_search_path_reapply_discards_the_connection(): void
+    {
+        [$pool, $pdo] = $this->poolWithFakePdo('pgsql', dbConfig: ['schema' => 'tenant_a']);
+        $pdo->failSearchPath = true;
+        $connection = new PooledConnection($pdo, $pool);
+        $this->setPrivate($pool, 'activeConnections', [$connection->getId() => $connection]);
+
+        $pool->release($connection);
+
+        self::assertFalse($connection->isHealthy(), 'a connection left on the default search_path must be retired');
     }
 
     public function test_release_issues_no_session_reset_for_sqlite(): void
@@ -110,28 +161,6 @@ final class ConnectionPoolReleaseTest extends TestCase
         self::assertGreaterThan($discardAt, $searchPathAt, 'search_path must be reapplied AFTER the discard');
     }
 
-    public function test_mysql_release_reapplies_init_command_after_reset_connection(): void
-    {
-        $initCommand = "SET sql_mode='STRICT_ALL_TABLES'";
-        [$pool, $pdo] = $this->poolWithFakePdo(
-            'mysql',
-            options: [\PDO::MYSQL_ATTR_INIT_COMMAND => $initCommand]
-        );
-        $connection = new PooledConnection($pdo, $pool);
-        $this->setPrivate($pool, 'activeConnections', [$connection->getId() => $connection]);
-
-        $pool->release($connection);
-
-        $resetAt = array_search('RESET CONNECTION', $pdo->execLog, true);
-        $initAt = array_search($initCommand, $pdo->execLog, true);
-        self::assertNotFalse($resetAt, 'precondition: RESET CONNECTION must run on release');
-        self::assertNotFalse(
-            $initAt,
-            'RESET CONNECTION wipes sql_mode; release must re-run the init command or strict mode is silently lost'
-        );
-        self::assertGreaterThan($resetAt, $initAt, 'init command must be reapplied AFTER the reset');
-    }
-
     /**
      * Build a constructor-less pool plus a fake PDO that reports the given driver name and
      * records every exec() (so the test can assert which session-reset statement ran).
@@ -144,6 +173,7 @@ final class ConnectionPoolReleaseTest extends TestCase
     {
         $pool = (new \ReflectionClass(ConnectionPool::class))->newInstanceWithoutConstructor();
         $this->setPrivate($pool, 'config', ['max_lifetime' => -1, 'idle_timeout' => -1]);
+        $this->setPrivate($pool, 'logger', new NullLogger());
         $this->setPrivate($pool, 'availableConnections', []);
         $this->setPrivate($pool, 'dsn', $driverName . ':');
         $this->setPrivate($pool, 'dbConfig', $dbConfig);
@@ -158,6 +188,8 @@ final class ConnectionPoolReleaseTest extends TestCase
         $pdo = new class ('sqlite::memory:') extends \PDO {
             /** @var array<int, string> */
             public array $execLog = [];
+            public ?string $failDiscardWith = null;
+            public bool $failSearchPath = false;
             private string $driverName = 'sqlite';
             public function setDriverName(string $name): void
             {
@@ -175,12 +207,25 @@ final class ConnectionPoolReleaseTest extends TestCase
             public function exec(string $statement): int|false
             {
                 $this->execLog[] = $statement;
+                if ($statement === 'DISCARD ALL' && $this->failDiscardWith !== null) {
+                    $e = new \PDOException('SQLSTATE[' . $this->failDiscardWith . ']: simulated');
+                    $e->errorInfo = [$this->failDiscardWith, 7, 'simulated'];
+                    throw $e;
+                }
+                if ($this->failSearchPath && str_starts_with($statement, 'SET search_path')) {
+                    throw new \PDOException('simulated search_path failure');
+                }
                 return 0;
             }
         };
         $pdo->setDriverName($driverName);
 
         return [$pool, $pdo];
+    }
+
+    private function getPrivate(object $object, string $property): mixed
+    {
+        return (new \ReflectionProperty($object, $property))->getValue($object);
     }
 
     private function setPrivate(object $object, string $property, mixed $value): void

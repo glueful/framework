@@ -7,6 +7,7 @@ namespace Glueful\Notifications\Queue;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Notifications\Contracts\NotificationQueueDispatcherInterface;
 use Glueful\Queue\QueueManager;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Default {@see NotificationQueueDispatcherInterface} implementation backed by `QueueManager`.
@@ -31,7 +32,9 @@ final class QueueManagerNotificationDispatcher implements NotificationQueueDispa
         try {
             return $this->resolveManager()->push($job, $payload, $queue);
         } catch (\Throwable $e) {
-            error_log('[NotificationQueueDispatcher] Failed to queue dispatch: ' . $e->getMessage());
+            FrameworkLogger::for($this->context)->error('[NotificationQueueDispatcher] Failed to queue dispatch', [
+                'error' => $e->getMessage(),
+            ]);
             return null;
         }
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Database\Schema\Generators;
 
+use Glueful\Database\Driver\SQLiteDriver;
 use Glueful\Database\Schema\Interfaces\SqlGeneratorInterface;
 use Glueful\Database\Schema\DTOs\TableDefinition;
 use Glueful\Database\Schema\DTOs\ColumnDefinition;
@@ -463,7 +464,8 @@ class SQLiteSqlGenerator implements SqlGeneratorInterface
      */
     public function quoteIdentifier(string $identifier): string
     {
-        return '"' . str_replace('"', '""', $identifier) . '"';
+        // Backticks: a double-quoted name that matches no column is a string literal in SQLite.
+        return SQLiteDriver::quote($identifier);
     }
 
     /**

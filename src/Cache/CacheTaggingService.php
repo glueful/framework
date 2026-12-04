@@ -4,6 +4,7 @@ namespace Glueful\Cache;
 
 use Glueful\Helpers\DatabaseConnectionTrait;
 use Glueful\Helpers\CacheHelper;
+use Glueful\Logging\FrameworkLogger;
 
 class CacheTaggingService
 {
@@ -144,7 +145,10 @@ class CacheTaggingService
                         $cache->delete($key);
                         $invalidated[] = $key;
                     } catch (\Exception $e) {
-                        error_log("Cache delete failed for key '{$key}': " . $e->getMessage());
+                        FrameworkLogger::for(null)->warning(
+                            'Cache delete failed',
+                            ['key' => $key, 'error' => $e->getMessage()]
+                        );
                         $failed[] = $key;
                     }
                 } else {
@@ -154,7 +158,10 @@ class CacheTaggingService
                 self::removeKeyFromTag($key, $tag);
             } catch (\Exception $e) {
                 $failed[] = $key;
-                error_log("Cache invalidation failed for key '$key': " . $e->getMessage());
+                FrameworkLogger::for(null)->warning(
+                    'Cache invalidation failed for key',
+                    ['key' => $key, 'error' => $e->getMessage()]
+                );
             }
         }
 
@@ -331,7 +338,10 @@ class CacheTaggingService
                 try {
                     $exists = $cache->get($key) !== null;
                 } catch (\Exception $e) {
-                    error_log("Cache get failed for key '{$key}': " . $e->getMessage());
+                    FrameworkLogger::for(null)->warning(
+                        'Cache get failed',
+                        ['key' => $key, 'error' => $e->getMessage()]
+                    );
                 }
             }
             if (!$exists) {
@@ -404,7 +414,10 @@ class CacheTaggingService
                     $mappings = $cache->get('_cache_tag_mappings');
                     $keyTags = $cache->get('_cache_key_tags');
                 } catch (\Exception $e) {
-                    error_log("Cache get failed for tag mappings: " . $e->getMessage());
+                    FrameworkLogger::for(null)->warning(
+                        'Cache get failed for tag mappings',
+                        ['error' => $e->getMessage()]
+                    );
                 }
             }
 
@@ -420,7 +433,7 @@ class CacheTaggingService
 
             $loaded = true;
         } catch (\Exception $e) {
-            error_log("Failed to load cache tag mappings: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning('Failed to load cache tag mappings', ['error' => $e->getMessage()]);
         }
     }
 
@@ -433,11 +446,17 @@ class CacheTaggingService
                     $cache->set('_cache_tag_mappings', self::$tagMappings, 3600 * 24);
                     $cache->set('_cache_key_tags', self::$keyTags, 3600 * 24);
                 } catch (\Exception $e) {
-                    error_log("Cache set failed for tag mappings: " . $e->getMessage());
+                    FrameworkLogger::for(null)->warning(
+                        'Cache set failed for tag mappings',
+                        ['error' => $e->getMessage()]
+                    );
                 }
             }
         } catch (\Exception $e) {
-            error_log("Failed to persist cache tag mappings: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Failed to persist cache tag mappings',
+                ['error' => $e->getMessage()]
+            );
         }
     }
 }

@@ -8,6 +8,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Cache\CacheStore;
 use Glueful\Database\Connection;
 use Glueful\Helpers\CacheHelper;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Cache Warmup Service
@@ -119,7 +120,10 @@ class CacheWarmupService
                         'message' => $e->getMessage(),
                         'items' => 0
                     ];
-                    error_log("Cache warmup error for strategy '$strategy': " . $e->getMessage());
+                    FrameworkLogger::for($this->context)->warning(
+                        'Cache warmup strategy failed',
+                        ['strategy' => $strategy, 'error' => $e->getMessage()]
+                    );
                 }
             }
         }
@@ -172,7 +176,10 @@ class CacheWarmupService
                     self::$stats['cache_hits']++;
                 }
             } catch (\Exception $e) {
-                error_log("Config warmup error for key '$key': " . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning(
+                    'Config warmup failed',
+                    ['key' => $key, 'error' => $e->getMessage()]
+                );
             }
         }
 
@@ -412,7 +419,10 @@ class CacheWarmupService
             $this->cache->set('warmup:last_run', time(), $interval * 2);
             $this->cache->set('warmup:last_result', $result, $interval * 2);
 
-            error_log("Cache warmup completed: {$result['status']} in {$result['duration']}s");
+            FrameworkLogger::for($this->context)->info(
+                'Cache warmup completed',
+                ['status' => $result['status'], 'duration' => $result['duration']]
+            );
         }
     }
 

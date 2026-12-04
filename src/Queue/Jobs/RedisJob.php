@@ -3,6 +3,7 @@
 namespace Glueful\Queue\Jobs;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\Contracts\JobInterface;
 use Glueful\Queue\Contracts\QueueDriverInterface;
 use Glueful\Queue\JobHandlerResolver;
@@ -210,7 +211,10 @@ class RedisJob implements JobInterface
         try {
             $payload = $this->verifiedPayload();
         } catch (\Throwable $e) {
-            error_log("Skipping job failed handler for invalid payload: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning(
+                'Skipping job failed handler for invalid payload',
+                ['error' => $e->getMessage()]
+            );
             return;
         }
 
@@ -220,7 +224,10 @@ class RedisJob implements JobInterface
                 $this->resolve($jobClass)->failed($exception);
             } catch (\Throwable $e) {
                 // Log but don't throw - job is already failed
-                error_log("Error in job failed handler: " . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning(
+                    'Error in job failed handler',
+                    ['job_class' => $jobClass, 'error' => $e->getMessage()]
+                );
             }
         }
     }

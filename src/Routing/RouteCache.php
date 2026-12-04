@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Routing;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 class RouteCache
 {
@@ -115,12 +116,14 @@ class RouteCache
             if (count($closureRoutes) > 5) {
                 $routeList .= sprintf(' (and %d more)', count($closureRoutes) - 5);
             }
-            error_log(sprintf(
-                '[RouteCache] Skipping cache: %d route(s) use closure handlers. Routes: %s. ' .
-                'Convert to [Controller::class, "method"] syntax.',
-                count($closureRoutes),
-                $routeList
-            ));
+            FrameworkLogger::for($this->context)->warning(
+                '[RouteCache] Skipping cache: route(s) use closure handlers. '
+                . 'Convert to [Controller::class, "method"] syntax.',
+                [
+                    'closure_route_count' => count($closureRoutes),
+                    'routes' => $routeList,
+                ]
+            );
 
             return false;
         }

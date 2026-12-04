@@ -13,6 +13,7 @@ use Glueful\Events\EventService;
 use Glueful\Http\Response;
 use Glueful\Routing\Middleware\CSRFMiddleware;
 use Symfony\Component\HttpFoundation\Request;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Shapes the successful-login response: adds a CSRF token (if enabled) and
@@ -54,7 +55,9 @@ final class LoginResponseShaper
             $session = $building->getResponse();
             $events->dispatch(new LoginResponseBuiltEvent($session));
         } catch (\Throwable $e) {
-            error_log('Login response events failed: ' . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning('Login response events failed', [
+                'error' => $e->getMessage(),
+            ]);
         }
 
         return Response::success($session, 'Login successful');
@@ -156,7 +159,9 @@ final class LoginResponseShaper
                     'expires_at' => time() + (int) env('CSRF_TOKEN_LIFETIME', 3600),
                 ];
             } catch (\Throwable $e) {
-                error_log('Failed to generate CSRF token during login: ' . $e->getMessage());
+                FrameworkLogger::for($this->context)->warning('Failed to generate CSRF token during login', [
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
 

@@ -34,6 +34,19 @@ final class ConfigScheduledJobsTest extends TestCase
                     'parameters' => ['answer' => 42],
                 ],
                 [
+                    // Not a JobInterface: the resolver refuses it.
+                    'name' => 'refused',
+                    'schedule' => '* * * * *',
+                    'handler_class' => \stdClass::class,
+                    'parameters' => [],
+                ],
+                [
+                    'name' => 'probe_after_refused',
+                    'schedule' => '* * * * *',
+                    'handler_class' => RecordingScheduledJob::class,
+                    'parameters' => ['answer' => 43],
+                ],
+                [
                     'name' => 'switched_off',
                     'schedule' => '* * * * *',
                     'handler_class' => RecordingScheduledJob::class,
@@ -59,7 +72,26 @@ final class ConfigScheduledJobsTest extends TestCase
 
         (new JobScheduler(null, $context))->runDueJobs();
 
-        self::assertSame([['answer' => 42, 'context' => true]], RecordingScheduledJob::$runs);
+        self::assertSame(
+            [['answer' => 42, 'context' => true], ['answer' => 43, 'context' => true]],
+            RecordingScheduledJob::$runs
+        );
+    }
+
+    public function testARefusedHandlerIsAFailedRunAndTheTickCarriesOn(): void
+    {
+        $context = new ApplicationContext($this->base, 'testing');
+        $context->setConfigLoader(new ConfigurationLoader($this->base, 'testing'));
+
+        $results = (new JobScheduler(null, $context))->runDueJobs();
+        $byJob = array_column($results, null, 'job');
+
+        // A refused handler used to return false, which the scheduler recorded as a success.
+        self::assertFalse($byJob['refused']['ok']);
+        self::assertStringContainsString('Refusing to run scheduled job handler', (string) $byJob['refused']['error']);
+        self::assertTrue($byJob['probe']['ok']);
+        self::assertTrue($byJob['probe_after_refused']['ok'], 'a failed job does not stop the next one');
+        self::assertArrayNotHasKey('switched_off', $byJob);
     }
 }
 

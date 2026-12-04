@@ -11,6 +11,7 @@ use Glueful\Http\Exceptions\Domain\DatabaseException;
 use Glueful\Http\Exceptions\Domain\BusinessLogicException;
 use Glueful\Services\FileFinder;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Database Migration Manager
@@ -780,7 +781,10 @@ class MigrationManager
             }
             return ['success' => true, 'file' => $filename];
         } catch (\Exception $e) {
-            error_log("Migration failed: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->error(
+                'Migration failed',
+                ['file' => $filename, 'error' => $e->getMessage()]
+            );
             return [
                 'success' => false,
                 'file' => $filename,
@@ -947,7 +951,10 @@ class MigrationManager
 
             return ['success' => true, 'file' => $filename];
         } catch (\Exception $e) {
-            error_log("Rollback failed: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->error(
+                'Rollback failed',
+                ['file' => $filename, 'error' => $e->getMessage()]
+            );
             return ['success' => false, 'file' => $filename, 'error' => $e->getMessage()];
         }
     }

@@ -5,6 +5,7 @@ namespace Glueful\Queue\Failed;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
 use Glueful\Helpers\Utils;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\Contracts\QueueDriverInterface;
 use Glueful\Queue\QueuePayloadSigner;
 use Glueful\Queue\QueueManager;
@@ -199,7 +200,10 @@ class FailedJobProvider
         try {
             return $this->requeue($uuid) !== null;
         } catch (\Throwable $e) {
-            error_log("Failed to retry job {$uuid}: " . $e->getMessage());
+            FrameworkLogger::for($this->context)->warning(
+                'Failed to retry job',
+                ['job' => $uuid, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }

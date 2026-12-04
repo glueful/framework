@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Routing;
 
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Config switches that turn groups of routes on or off.
@@ -120,7 +121,9 @@ final class RouteSwitches
         if ($this->context->getEnvironment() !== 'production') {
             throw new \InvalidArgumentException($message);
         }
-        error_log('[RouteSwitches] ' . $message);
+        FrameworkLogger::for($this->context)->warning('[RouteSwitches] Invalid route switch config skipped', [
+            'reason' => $message,
+        ]);
     }
 
     /**

@@ -23,6 +23,7 @@ use Glueful\Logging\LogManager;
 use Glueful\Support\Options\ConfigurableInterface;
 use Glueful\Support\Options\ConfigurableTrait;
 use Glueful\Support\Options\SimpleOptionsResolver as OptionsResolver;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Notification Service
@@ -897,7 +898,10 @@ class NotificationService implements ConfigurableInterface
                 } catch (\Throwable $e) {
                     // Log error but continue trying other extensions
                     $extensionName = is_object($extensionClass) ? $extensionClass::class : $extensionClass;
-                    error_log("Extension {$extensionName} failed to resolve notifiable entity: " . $e->getMessage());
+                    FrameworkLogger::for($this->context)->warning('Extension failed to resolve notifiable entity', [
+                        'extension' => $extensionName,
+                        'error' => $e->getMessage(),
+                    ]);
                 }
             }
         }
@@ -1208,7 +1212,9 @@ class NotificationService implements ConfigurableInterface
             $manager = QueueManager::createDefault();
             return $manager->push(DispatchNotificationChannels::class, $payload, $queue);
         } catch (\Throwable $e) {
-            error_log('[NotificationService] Failed to queue async dispatch: ' . $e->getMessage());
+            FrameworkLogger::for($this->context)->error('[NotificationService] Failed to queue async dispatch', [
+                'error' => $e->getMessage(),
+            ]);
             return null;
         }
     }

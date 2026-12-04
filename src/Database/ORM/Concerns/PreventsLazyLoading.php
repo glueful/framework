@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Database\ORM\Concerns;
 
 use Glueful\Database\ORM\Exceptions\LazyLoadingViolationException;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * ORM-aware N+1 detection. Models tagged as loaded-from-collection by
@@ -110,13 +111,11 @@ trait PreventsLazyLoading
             }
             self::$warnedPairs[$key] = true;
 
-            error_log(sprintf(
-                "[GLUEFUL-N+1] Lazy-load detected on collection-loaded model: %s::%s. "
-                . "Add ->with('%s') to the query.",
-                static::class,
-                $relation,
-                $relation,
-            ));
+            FrameworkLogger::for($this->getContext())->warning(
+                "[GLUEFUL-N+1] Lazy-load detected on collection-loaded model: {model}::{relation}. "
+                . "Add ->with('{relation}') to the query.",
+                ['model' => static::class, 'relation' => $relation]
+            );
         }
     }
 }

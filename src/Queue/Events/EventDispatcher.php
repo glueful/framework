@@ -2,6 +2,8 @@
 
 namespace Glueful\Queue\Events;
 
+use Glueful\Logging\FrameworkLogger;
+
 /**
  * Event Dispatcher
  *
@@ -69,7 +71,10 @@ class EventDispatcher
                     break;
                 }
             } catch (\Exception $e) {
-                error_log("Event listener error for '{$event}': " . $e->getMessage());
+                FrameworkLogger::for(null)->warning(
+                    'Queue event listener failed',
+                    ['event' => $event, 'error' => $e->getMessage()]
+                );
             }
         }
 

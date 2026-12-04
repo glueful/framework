@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Cache\Nodes;
 
+use Glueful\Logging\FrameworkLogger;
 use Memcached;
 
 /**
@@ -49,7 +50,10 @@ class MemcachedNode extends CacheNode
             // Check if server is added successfully
             $serverList = $this->memcached->getServerList();
             if ($serverList === []) {
-                error_log("Failed to add Memcached server for node {$this->id} at {$host}:{$port}");
+                FrameworkLogger::for(null)->warning(
+                    'Failed to add Memcached server',
+                    ['node' => $this->id, 'host' => $host, 'port' => $port]
+                );
                 return false;
             }
 
@@ -59,15 +63,20 @@ class MemcachedNode extends CacheNode
             $testGet = $this->memcached->get($testKey);
 
             if ($testGet !== 'test') {
-                error_log("Memcached connection test failed for node {$this->id}: " .
-                    $this->memcached->getResultMessage());
+                FrameworkLogger::for(null)->warning(
+                    'Memcached connection test failed',
+                    ['node' => $this->id, 'error' => $this->memcached->getResultMessage()]
+                );
                 return false;
             }
 
             $this->connected = true;
             return true;
         } catch (\Exception $e) {
-            error_log("Memcached connection error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached connection failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             $this->connected = false;
             return false;
         }
@@ -104,7 +113,10 @@ class MemcachedNode extends CacheNode
         try {
             return $this->memcached->set($key, $value, $ttl);
         } catch (\Exception $e) {
-            error_log("Memcached set error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached set failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -130,7 +142,10 @@ class MemcachedNode extends CacheNode
 
             return $result;
         } catch (\Exception $e) {
-            error_log("Memcached get error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached get failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return null;
         }
     }
@@ -150,7 +165,10 @@ class MemcachedNode extends CacheNode
         try {
             return $this->memcached->delete($key);
         } catch (\Exception $e) {
-            error_log("Memcached delete error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached delete failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -169,7 +187,10 @@ class MemcachedNode extends CacheNode
         try {
             return $this->memcached->flush();
         } catch (\Exception $e) {
-            error_log("Memcached clear error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached clear failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -190,7 +211,10 @@ class MemcachedNode extends CacheNode
             $this->memcached->get($key);
             return $this->memcached->getResultCode() !== Memcached::RES_NOTFOUND;
         } catch (\Exception $e) {
-            error_log("Memcached exists error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached exists failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -264,7 +288,10 @@ class MemcachedNode extends CacheNode
             // Store updated tag set
             return $this->memcached->set($tag, $tagSet, 0);
         } catch (\Exception $e) {
-            error_log("Memcached addTaggedKey error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached addTaggedKey failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -290,7 +317,10 @@ class MemcachedNode extends CacheNode
 
             return array_map('strval', array_keys($tagSet));
         } catch (\Exception $e) {
-            error_log("Memcached getTaggedKeys error for node {$this->id}: " . $e->getMessage());
+            FrameworkLogger::for(null)->warning(
+                'Memcached getTaggedKeys failed',
+                ['node' => $this->id, 'error' => $e->getMessage()]
+            );
             return [];
         }
     }

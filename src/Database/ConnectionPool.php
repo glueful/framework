@@ -10,6 +10,8 @@ use Glueful\Database\PooledConnection;
 use Glueful\Database\Driver\DatabaseDriver;
 use Glueful\Http\Exceptions\Domain\DatabaseException;
 use Glueful\Http\Exceptions\Domain\BusinessLogicException;
+use Glueful\Logging\FrameworkLogger;
+use Psr\Log\LoggerInterface;
 
 /**
  * ConnectionPool
@@ -40,8 +42,9 @@ class ConnectionPool
     private array $activeConnections = [];
 
     /**
-     * @var bool Set once if the driver/version rejects the session-reset statement, so
-     *           subsequent releases skip it instead of churning the pool.
+     * @var bool Set once if the server rejects the session-reset statement as unsupported
+     *           (e.g. a PostgreSQL-compatible server without DISCARD ALL), so later releases
+     *           skip it instead of churning the pool. A transient failure never sets it.
      */
     private bool $sessionResetUnsupported = false;
 
@@ -91,6 +94,11 @@ class ConnectionPool
     private array $dbConfig;
 
     /**
+     * @var LoggerInterface Logger for pool diagnostics
+     */
+    private LoggerInterface $logger;
+
+    /**
      * @var mixed Maintenance timer handle (ReactPHP/Swoole)
      */
     private $maintenanceTimer = null;
@@ -127,6 +135,7 @@ class ConnectionPool
      * @param array<int, mixed> $options  PDO options
      * @param DatabaseDriver $driver   Database driver
      * @param array<string, mixed> $dbConfig Database configuration
+     * @param LoggerInterface|null $logger Logger for pool diagnostics (falls back to error_log)
      */
     public function __construct(
         array $config,
@@ -135,8 +144,10 @@ class ConnectionPool
         ?string $password,
         array $options,
         DatabaseDriver $driver,
-        array $dbConfig = []
+        array $dbConfig = [],
+        ?LoggerInterface $logger = null
     ) {
+        $this->logger = $logger ?? FrameworkLogger::for(null);
         $this->config = [
             'min_connections' => $config['min_connections'] ?? 2,
             'max_connections' => $config['max_connections'] ?? 10,
@@ -259,7 +270,11 @@ class ConnectionPool
         // Clear residual session state (SET vars, user variables, temp tables, prepared
         // statements) so the next borrower cannot observe the previous borrower's session.
         // Runs AFTER the rollback -- PostgreSQL's DISCARD ALL cannot run in a transaction.
-        $this->resetSession($connection);
+        // A connection whose reset failed still carries the previous borrower's session.
+        if (!$this->resetSession($connection)) {
+            $this->destroyConnection($connection);
+            return;
+        }
 
         // Check if connection should be recycled
         if ($this->shouldRecycleConnection($connection)) {
@@ -316,8 +331,9 @@ class ConnectionPool
             }
             return true;
         } catch (\Throwable $e) {
-            error_log(
-                'ConnectionPool: failed to roll back open transaction on release: ' . $e->getMessage()
+            $this->logger->warning(
+                'ConnectionPool: failed to roll back open transaction on release',
+                ['connection' => $connection->getId(), 'error' => $e->getMessage()]
             );
             return false;
         }
@@ -326,75 +342,97 @@ class ConnectionPool
     /**
      * Reset per-session state on a connection before it is reused by another borrower.
      *
-     * Issues the driver's session-reset statement (PostgreSQL `DISCARD ALL`, MySQL
-     * `RESET CONNECTION` -- which restores the DSN's default database). SQLite and unknown
-     * drivers have no session-level state to clear and are a no-op. If the driver/version
-     * rejects the statement it is disabled for the pool's lifetime (the transaction
-     * rollback remains the data-integrity guarantee; session-variable isolation degrades
-     * gracefully rather than churning the pool).
+     * PostgreSQL runs `DISCARD ALL`, then reapplies this pool's per-connection init
+     * (search_path), which the discard wipes.
      *
-     * The reset also wipes this pool's own per-connection init (PostgreSQL search_path,
-     * MySQL init command / sql_mode), so a successful reset is followed by reapplying it.
-     * If the reapply fails the connection is marked unhealthy -- pooling it with a default
-     * search_path or non-strict sql_mode would be a silent correctness bug.
+     * MySQL gets no reset statement. Its session reset is the protocol command
+     * COM_RESET_CONNECTION, which PDO does not expose; there is no SQL equivalent. On MySQL a
+     * pooled connection keeps user variables, temporary tables and session SETs across
+     * borrowers -- only the transaction rollback in release() is guaranteed. SQLite and
+     * unknown drivers have no session state to clear.
+     *
+     * Failure handling:
+     *  - the server rejects the statement as unsupported (SQLSTATE 0A000 or a syntax error):
+     *    reset is turned off for the pool's lifetime, the connection is kept;
+     *  - any other failure (a dropped connection, a timeout) or a failed init reapply: the
+     *    connection is reported dirty so release() destroys it. One bad connection must not
+     *    turn session isolation off for every later borrower.
+     *
+     * @return bool False if the connection must not go back into the pool.
      */
-    private function resetSession(PooledConnection $connection): void
+    private function resetSession(PooledConnection $connection): bool
     {
         if ($this->sessionResetUnsupported) {
-            return;
+            return true;
         }
 
         $pdo = $connection->getPDO();
         if ($pdo === null) {
-            return;
+            return false;
         }
 
         try {
             $driverName = (string) $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
-            $sql = match ($driverName) {
-                'pgsql' => 'DISCARD ALL',
-                'mysql' => 'RESET CONNECTION',
-                default => null,
-            };
-
-            if ($sql === null) {
-                return;
+            if ($driverName !== 'pgsql') {
+                return true;
             }
 
-            $pdo->exec($sql);
+            $pdo->exec('DISCARD ALL');
         } catch (\Throwable $e) {
-            $this->sessionResetUnsupported = true;
-            error_log('ConnectionPool: session reset unsupported, disabling: ' . $e->getMessage());
-            return;
+            if (self::isUnsupportedStatement($e)) {
+                $this->sessionResetUnsupported = true;
+                $this->logger->warning(
+                    'ConnectionPool: server does not support session reset, disabling it',
+                    ['error' => $e->getMessage()]
+                );
+                return true;
+            }
+
+            $connection->markUnhealthy();
+            $this->logger->warning(
+                'ConnectionPool: session reset failed, discarding connection',
+                ['connection' => $connection->getId(), 'error' => $e->getMessage()]
+            );
+            return false;
         }
 
         try {
             $this->applySessionInit($pdo, $driverName);
         } catch (\Throwable $e) {
             $connection->markUnhealthy();
-            error_log('ConnectionPool: failed to reapply session init after reset: ' . $e->getMessage());
+            $this->logger->warning(
+                'ConnectionPool: failed to reapply session init after reset',
+                ['connection' => $connection->getId(), 'error' => $e->getMessage()]
+            );
+            return false;
         }
+
+        return true;
     }
 
     /**
-     * Apply this pool's per-connection session init: the PostgreSQL search_path and the
-     * MySQL init command (sql_mode). Runs at connection creation and again after every
-     * session reset, since DISCARD ALL / RESET CONNECTION restore server defaults.
+     * Whether the server rejected a statement because it does not know or support it:
+     * SQLSTATE 0A000 (feature not supported) or class 42 syntax errors (42000, 42601).
+     */
+    private static function isUnsupportedStatement(\Throwable $e): bool
+    {
+        $sqlState = $e instanceof \PDOException && is_array($e->errorInfo) && is_string($e->errorInfo[0] ?? null)
+            ? $e->errorInfo[0]
+            : (string) $e->getCode();
+
+        return in_array($sqlState, ['0A000', '42000', '42601'], true);
+    }
+
+    /**
+     * Apply this pool's PostgreSQL session init (search_path). Runs at connection creation
+     * and again after every session reset, since DISCARD ALL restores server defaults.
+     * (MySQL's init command is run by PDO at connect time and is never reset.)
      */
     private function applySessionInit(PDO $pdo, string $driverName): void
     {
         if ($driverName === 'pgsql' && isset($this->dbConfig['schema'])) {
             $schema = (string) $this->dbConfig['schema'];
             $pdo->exec('SET search_path TO ' . $pdo->quote($schema));
-        }
-
-        if ($driverName === 'mysql') {
-            // PDO only runs MYSQL_ATTR_INIT_COMMAND when the connection is established;
-            // after RESET CONNECTION it must be replayed manually.
-            $initCommand = $this->options[PDO::MYSQL_ATTR_INIT_COMMAND] ?? null;
-            if (is_string($initCommand) && $initCommand !== '') {
-                $pdo->exec($initCommand);
-            }
         }
     }
 
@@ -410,7 +448,7 @@ class ConnectionPool
                 $this->availableConnections[] = $this->createConnection();
             } catch (\Exception $e) {
                 // Log initialization failure but continue
-                error_log('Failed to initialize connection: ' . $e->getMessage());
+                $this->logger->warning('Failed to initialize connection', ['error' => $e->getMessage()]);
             }
         }
     }
@@ -433,14 +471,13 @@ class ConnectionPool
                 $this->applySessionInit($pdo, 'pgsql');
             }
         } catch (\PDOException $e) {
-            // Add debugging information for connection failures
-            $debugInfo = sprintf(
-                'Connection failed - DSN: %s, Username: %s, Password: %s',
-                $this->dsn,
-                $this->username !== null ? 'SET' : 'NULL',
-                $this->password !== null ? 'SET' : 'NULL'
-            );
-            error_log('ConnectionPool Debug: ' . $debugInfo);
+            // Add debugging information for connection failures (never the DSN itself or credentials)
+            $this->logger->error('ConnectionPool: connection failed', [
+                'driver' => strstr($this->dsn, ':', true) ?: 'unknown',
+                'username_set' => $this->username !== null,
+                'password_set' => $this->password !== null,
+                'error' => $e->getMessage(),
+            ]);
             throw $e;
         }
 
@@ -499,7 +536,10 @@ class ConnectionPool
             return $this->performAdvancedHealthChecks($connection);
         } catch (\Exception $e) {
             $this->stats['failed_health_checks']++;
-            error_log('Health check failed for connection ' . $connection->getId() . ': ' . $e->getMessage());
+            $this->logger->warning(
+                'Health check failed for connection',
+                ['connection' => $connection->getId(), 'error' => $e->getMessage()]
+            );
             return false;
         }
     }
@@ -657,7 +697,7 @@ class ConnectionPool
             $connection->destroy();
         } catch (\Exception $e) {
             // Log destruction failure
-            error_log('Failed to destroy connection: ' . $e->getMessage());
+            $this->logger->warning('Failed to destroy connection', ['error' => $e->getMessage()]);
         }
 
         $this->stats['total_destroyed']++;
@@ -781,7 +821,7 @@ class ConnectionPool
                 );
             }
         } catch (\Exception $e) {
-            error_log('Failed to start ReactPHP maintenance worker: ' . $e->getMessage());
+            $this->logger->warning('Failed to start ReactPHP maintenance worker', ['error' => $e->getMessage()]);
         }
     }
 
@@ -796,14 +836,14 @@ class ConnectionPool
     private function startTimerMaintenanceWorker(): void
     {
         if (!extension_loaded('swoole')) {
-            error_log('Timer extension not loaded');
+            $this->logger->warning('Timer extension not loaded');
             return;
         }
 
         $timerClassName = 'Swoole' . '\\' . 'Timer';
 
         if (!class_exists($timerClassName)) {
-            error_log('Timer class not available');
+            $this->logger->warning('Timer class not available');
             return;
         }
 
@@ -817,9 +857,9 @@ class ConnectionPool
             );
             $this->maintenanceWorkerRunning = true;
         } catch (\Exception $e) {
-            error_log('Failed to start timer maintenance worker: ' . $e->getMessage());
+            $this->logger->warning('Failed to start timer maintenance worker', ['error' => $e->getMessage()]);
         } catch (\Error $e) {
-            error_log('Timer method not available: ' . $e->getMessage());
+            $this->logger->warning('Timer method not available', ['error' => $e->getMessage()]);
         }
     }
 
@@ -855,7 +895,7 @@ class ConnectionPool
                 );
             }
         } catch (\Exception $e) {
-            error_log('Failed to start fork maintenance worker: ' . $e->getMessage());
+            $this->logger->warning('Failed to start fork maintenance worker', ['error' => $e->getMessage()]);
         }
     }
 
@@ -883,7 +923,7 @@ class ConnectionPool
                 $this->maintenanceWorkerRunning = true;
             }
         } catch (\Exception $e) {
-            error_log('Failed to start signal maintenance worker: ' . $e->getMessage());
+            $this->logger->warning('Failed to start signal maintenance worker', ['error' => $e->getMessage()]);
         }
     }
 
@@ -918,12 +958,12 @@ class ConnectionPool
             $this->stats['maintenance_runs']++;
         } catch (\Exception $e) {
             $this->stats['maintenance_failures']++;
-            error_log('Pool maintenance failed: ' . $e->getMessage());
+            $this->logger->warning('Pool maintenance failed', ['error' => $e->getMessage()]);
 
             // If too many failures, disable maintenance worker
             if ($this->stats['maintenance_failures'] > 10) {
                 $this->stopMaintenanceWorker();
-                error_log('Pool maintenance worker disabled due to excessive failures');
+                $this->logger->error('Pool maintenance worker disabled due to excessive failures');
             }
         }
     }
@@ -960,7 +1000,7 @@ class ConnectionPool
 
             $this->maintenanceWorkerRunning = false;
         } catch (\Exception $e) {
-            error_log('Failed to stop maintenance worker: ' . $e->getMessage());
+            $this->logger->warning('Failed to stop maintenance worker', ['error' => $e->getMessage()]);
         }
     }
 
@@ -1065,7 +1105,7 @@ class ConnectionPool
                 $this->availableConnections[] = $this->createConnection();
             } catch (\Exception $e) {
                 // Log failure but don't throw
-                error_log('Failed to maintain minimum connections: ' . $e->getMessage());
+                $this->logger->warning('Failed to maintain minimum connections', ['error' => $e->getMessage()]);
                 break;
             }
         }

@@ -8,6 +8,7 @@ use Glueful\Cache\CacheStore;
 use Glueful\Cache\CacheFactory;
 use Glueful\Helpers\Utils;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Cache Helper Utilities
@@ -36,7 +37,10 @@ class CacheHelper
         } catch (\Exception $e) {
             // Log the cache initialization failure but don't throw
             // This allows services to degrade gracefully without caching
-            error_log("Cache initialization failed: " . $e->getMessage());
+            FrameworkLogger::for($context ?? self::$context)->warning(
+                'Cache initialization failed',
+                ['error' => $e->getMessage()]
+            );
             return null;
         }
     }
@@ -83,7 +87,7 @@ class CacheHelper
         try {
             return $operation($cache);
         } catch (\Exception $e) {
-            error_log("Cache operation failed: " . $e->getMessage());
+            FrameworkLogger::for(self::$context)->warning('Cache operation failed', ['error' => $e->getMessage()]);
             return $fallback;
         }
     }
@@ -301,7 +305,10 @@ class CacheHelper
             // Check if we've exceeded max wait time
             if (time() - $startTime >= $maxWaitTime) {
                 // Fallback: execute callback without lock protection
-                error_log("Cache stampede protection timeout for key: {$key}. Executing without lock.");
+                FrameworkLogger::for(self::$context)->warning(
+                    'Cache stampede protection timeout; executing without lock',
+                    ['key' => $key]
+                );
                 return $callback();
             }
 
@@ -372,7 +379,10 @@ class CacheHelper
                         $newValue = $callback();
                         $cache->set($key, $newValue, $ttl);
                     } catch (\Exception $e) {
-                        error_log("Background cache refresh failed for key {$key}: " . $e->getMessage());
+                        FrameworkLogger::for(self::$context)->warning(
+                            'Background cache refresh failed',
+                            ['key' => $key, 'error' => $e->getMessage()]
+                        );
                     } finally {
                         $cache->delete($refreshLockKey);
                     }
@@ -484,7 +494,10 @@ class CacheHelper
             }
             return false;
         } catch (\Exception $e) {
-            error_log("Failed to release cache lock {$lockKey}: " . $e->getMessage());
+            FrameworkLogger::for(self::$context)->warning(
+                'Failed to release cache lock',
+                ['lock_key' => $lockKey, 'error' => $e->getMessage()]
+            );
             return false;
         }
     }

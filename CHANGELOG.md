@@ -6,6 +6,42 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.100.0] - 2026-12-04 — Angetenar
+
+Framework logging through PSR-3, honest scheduler results, SQLite identifier quoting, pool session isolation.
+
+### Added
+
+- **`Glueful\Logging\FrameworkLogger::for(?ApplicationContext)`** returns the logger framework internals report through: the container's PSR-3 logger when one is bound, otherwise the new **`ErrorLogLogger`** (a PSR-3 logger that writes `[glueful.<level>] message {context}` to `error_log()`).
+
+### Changed
+
+- **Framework internals log through PSR-3.** About 200 direct `error_log()` calls in runtime code (auth, session caching, routing, cache nodes and services, queue jobs, the scheduler, the connection pool, the schema builder, the query monitor, doc generation, extensions) now go through `FrameworkLogger`, with a static message, the dynamic values in the context array, and a real level. They reach the application's log channels instead of PHP's error log. The remaining `error_log()` calls are in code that runs before a logger exists or is itself part of logging. `ConnectionPool` and `Glueful\Events\EventDispatcher` accept an optional `LoggerInterface`. Along the way, the connection pool no longer logs the full DSN when a connection fails, and the duplicate-query warning no longer logs bound parameter values.
+- **`JobScheduler::runDueJobs()` and `runAllJobs()` return one result per job** (`list<array{job, ok, error}>`) instead of `void`, and `runDueJobs()` keeps going after a failing job instead of skipping every job after it. The scheduler used to `echo` its progress to stdout; it now logs it. `queue:scheduler run` prints a ✓/✗ line per job and exits non-zero when any job failed.
+
+### Fixed
+
+- **Scheduled jobs the scheduler refused to run were recorded as successful.** A database or config job whose handler was rejected (bad payload signature, not a `JobInterface`, no `handle()` method) returned `false`, which the scheduler logged as "Executed" and recorded as a success, advancing `next_run`. It now fails the run and records the error.
+- **API metrics are no longer lost when the batch insert fails.** `ApiMetricsService::flushMetrics()` clears the pending queue before inserting, and caught a failed insert on the spot, so the outer handler that puts the batch back never ran. A failed insert now leaves the batch pending for the next flush.
+- **An extension routes file that throws stops the boot in production too.** `ServiceProvider::loadRoutesFrom()` still logged and carried on in production, so that extension's routes were silently missing. That contradicted the fail-fast boot of 1.99.0.
+- **`SendNotification`** logged "Fallback notification queued" when a delivery with a `fallback` failed, but nothing was queued. It now logs that fallback delivery is not implemented.
+- **SQLite: a misspelled column fails instead of becoming a string.** SQLite treats a double-quoted name that matches no column as a string literal, and the SQLite driver and schema generator quoted identifiers with double quotes. So a typo silently became a constant: `select(['statsu'])` returned the text `statsu`, `where('statsu', '=', 'statsu')` matched every row, and `CREATE INDEX` indexed a constant expression. SQLite identifiers are now quoted with backticks, which are always identifiers, so a misspelling fails with "no such column". This covers the query builder (`SQLiteDriver::wrapIdentifier()`, upserts), the schema generator, the schema introspector, CHECK-constraint column renames, and the seeder's SQLite truncate. Embedded backticks are doubled, so a name cannot end its own quoting (the old double-quote wrapping did not escape at all). The new `SQLiteDriver::quote()` quotes one name.
+- **Connection pool: one failed session reset no longer turns session reset off for the whole pool.** Any exception from PostgreSQL's `DISCARD ALL` on release (a dropped connection, a timeout) disabled the reset for the pool's lifetime, so every later borrower could see the previous borrower's session state (`SET` values, temporary tables, prepared statements). Now only a server that rejects the statement as unsupported (SQLSTATE `0A000` or a syntax error) turns it off; any other failure, or a failed `search_path` reapply, retires that one connection instead of pooling it.
+- **Connection pool: MySQL no longer sends `RESET CONNECTION`.** It is not an SQL statement: MySQL's session reset is the `COM_RESET_CONNECTION` protocol command, which PDO does not expose. The statement failed with a syntax error on the first release, which switched session reset off for the pool. Pooled MySQL connections now keep session state between borrowers (user variables, temporary tables, session `SET`s), as they effectively did before; only the rollback of an open transaction on release is guaranteed. This is now documented on `ConnectionPool`.
+
+### Internal
+
+- PHPStan now analyses `src/helpers.php` (it was excluded); the 17 level-8 findings there are fixed.
+
+### Upgrade Notes
+
+- Log lines from framework internals move from PHP's error log to the application's logger. Anything that scraped `error_log` output for them should read the application log.
+- Code that called `JobScheduler::runDueJobs()` or `runAllJobs()` still works; they now return results instead of `void`. A cron entry running `queue:scheduler run` now exits non-zero when a job fails.
+- An extension whose routes file throws now stops the app in production, as other boot errors have since 1.99.0.
+- On SQLite, a query or migration that referenced a missing column used to run, quietly comparing against or indexing the column name as text. It now fails with "no such column". Fix the column name.
+- Tests that compare SQLite SQL text from `toSql()` or the schema generator see backticks instead of double quotes. Existing tables are unaffected: the table-rebuild scanner reads all quoting styles.
+- MySQL connection pools do not reset session state between borrowers. Don't rely on session variables or temporary tables being cleared when a pooled connection is released.
+
 ## [1.99.1] - 2026-12-04 — Anadolu
 
 Silent schema failures and noisy logs.
