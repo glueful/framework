@@ -8,6 +8,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Routing\RouteMiddleware;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Glueful\Auth\ApiKeyAuthenticationProvider;
 use Glueful\Auth\AuthenticationManager;
 use Glueful\Auth\JwtAuthenticationProvider;
 use Glueful\Auth\TokenManager;
@@ -162,6 +163,13 @@ class AuthMiddleware implements RouteMiddleware
                     }
                 }
 
+                // Likewise auth.user.uuid: the enricher derives it from the session/JWT, so an
+                // API-key request was left without it. Take it from the authenticated identity.
+                $authUser = $request->attributes->get('auth.user');
+                if (!$request->attributes->has('auth.user.uuid') && $authUser instanceof UserIdentity) {
+                    $request->attributes->set('auth.user.uuid', $authUser->uuid());
+                }
+
                 // Log successful authentication
                 $this->logAuthSuccess($user, $request, $requestId, $token);
                 $this->dispatchAuthSuccessEvent($request, $user, $token);
@@ -212,7 +220,22 @@ class AuthMiddleware implements RouteMiddleware
         // Fallback: extract directly from the Symfony Request
         // This handles cases where the PSR-7 RequestContext doesn't have
         // the Authorization header (e.g., certain server configurations)
-        return $this->extractTokenFallback($request);
+        $token = $this->extractTokenFallback($request);
+        if ($token !== null) {
+            return $token;
+        }
+
+        // An API key sent the way the api_key provider reads it (X-API-Key, `Authorization:
+        // ApiKey`, or the opt-in query parameter). Without this, a request carrying only
+        // X-API-Key was refused as "Authentication required" before any provider ran.
+        if (in_array('api_key', $this->providerNames, true)) {
+            $allowQuery = $this->context !== null
+                && (bool) config($this->context, 'security.api_keys.allow_query_param', false);
+
+            return ApiKeyAuthenticationProvider::apiKeyFromRequest($request, $allowQuery);
+        }
+
+        return null;
     }
 
     /**
