@@ -30,11 +30,6 @@ class QueryOptimizer
     private $driverName;
 
     /**
-     * @var \Glueful\Database\Driver\DatabaseDriver Database driver instance
-     */
-    private $driver;
-
-    /**
      * Initialize the query optimizer
      */
     public function __construct()
@@ -56,7 +51,6 @@ class QueryOptimizer
     {
         // Get database-specific information for optimization
         $this->driverName = $connection->getDriverName();
-        $this->driver = $connection->getDriver();
 
         return $this;
     }

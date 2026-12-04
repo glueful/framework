@@ -13,6 +13,7 @@ use Glueful\Http\Cors;
 use Glueful\Http\Response as ApiResponse;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Logging\FrameworkLogger;
+use Glueful\Support\FieldSelection\FieldSelector;
 
 class Router
 {
@@ -859,11 +860,11 @@ class Router
                 }
 
                 // Inject FieldSelector from request attributes or create from request
-                if ($typeName === \Glueful\Support\FieldSelection\FieldSelector::class) {
-                    $selector = $request->attributes->get(\Glueful\Support\FieldSelection\FieldSelector::class);
+                if ($typeName === FieldSelector::class) {
+                    $selector = $request->attributes->get(FieldSelector::class);
                     if ($selector === null) {
-                        // Create default if not set by middleware
-                        $selector = \Glueful\Support\FieldSelection\FieldSelector::fromRequest($request);
+                        // No field_selection middleware on this route: build one with the app's limits.
+                        $selector = $this->defaultFieldSelector($request);
                     }
                     $args[] = $selector;
                     continue;
@@ -1592,5 +1593,29 @@ class Router
         }
 
         return $this->fallbackRouteSwitches ??= RouteSwitches::forContext($this->getContext());
+    }
+
+    /**
+     * A FieldSelector for a controller that type-hints one on a route without the
+     * field_selection middleware. Uses the api.field_selection limits, like the middleware,
+     * so an app that lowers maxDepth/maxFields/maxItems is protected here too.
+     */
+    private function defaultFieldSelector(Request $request): FieldSelector
+    {
+        $cfg = [];
+        if ($this->container->has(ApplicationContext::class)) {
+            $context = $this->container->get(ApplicationContext::class);
+            if ($context instanceof ApplicationContext) {
+                $cfg = (array) config($context, 'api.field_selection', []);
+            }
+        }
+
+        return FieldSelector::fromRequest(
+            $request,
+            (bool) ($cfg['strict'] ?? false),
+            (int) ($cfg['maxDepth'] ?? 6),
+            (int) ($cfg['maxFields'] ?? 200),
+            (int) ($cfg['maxItems'] ?? 1000),
+        );
     }
 }

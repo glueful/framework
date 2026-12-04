@@ -3,8 +3,6 @@
 namespace Glueful\Tasks;
 
 use Glueful\Bootstrap\ApplicationContext;
-use Glueful\Cache\CacheFactory;
-use Glueful\Cache\CacheStore;
 use Glueful\Security\SecureSerializer;
 
 class CacheMaintenanceTask
@@ -18,15 +16,12 @@ class CacheMaintenanceTask
         'errors' => []
     ];
 
-    /** @var CacheStore<mixed> */
-    private CacheStore $cache;
     private ?ApplicationContext $context;
     private SecureSerializer $serializer;
 
     public function __construct(?ApplicationContext $context = null)
     {
         $this->context = $context;
-        $this->cache = CacheFactory::create('', $this->context);
         $this->serializer = SecureSerializer::forCache();
     }
 

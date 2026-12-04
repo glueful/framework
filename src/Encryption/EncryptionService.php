@@ -25,12 +25,9 @@ class EncryptionService
     private string $keyId;
     /** @var array<string, string> */
     private array $keyMap = [];
-    private ApplicationContext $context;
 
     public function __construct(ApplicationContext $context)
     {
-        $this->context = $context;
-
         $this->key = $this->resolveAndValidateKey(
             config($context, 'encryption.key')
         );

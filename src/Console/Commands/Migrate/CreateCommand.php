@@ -28,7 +28,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 class CreateCommand extends BaseCommand
 {
     private FileFinder $fileFinder;
-    private StorageManager $storage;
 
     protected function configure(): void
     {
@@ -235,15 +234,6 @@ PHP;
     private function initializeServices(): void
     {
         $this->fileFinder = $this->getService(FileFinder::class);
-        $this->storage = new StorageManager([
-            'default' => 'local',
-            'disks' => [
-                'local' => [
-                    'driver' => 'local',
-                    'root' => base_path($this->getContext())
-                ]
-            ]
-        ], new PathGuard());
     }
 
     private function makeStorage(string $root): \League\Flysystem\FilesystemOperator

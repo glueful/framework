@@ -8,8 +8,13 @@ use Psr\Container\ContainerInterface;
 
 final class AliasDefinition implements DefinitionInterface
 {
-    public function __construct(private string $id, private string $target)
-    {
+    /**
+     * @param string $id Service id; accepted for a uniform `new XDefinition($id, ...)` shape, not stored.
+     */
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($id: uniform definition signature)
+        string $id,
+        private string $target
+    ) {
     }
 
     public function resolve(ContainerInterface $container): mixed

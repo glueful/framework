@@ -43,8 +43,6 @@ class PermissionManager implements PermissionManagerInterface
     /** @var list<array<string, mixed>> Debug information collected during operations */
     private static array $debugInfo = [];
 
-    /** @var \Glueful\Auth\SessionCacheManager|null Session cache manager instance */
-    private ?\Glueful\Auth\SessionCacheManager $sessionCacheManager = null;
     private ?ApplicationContext $context = null;
 
 
@@ -721,21 +719,21 @@ class PermissionManager implements PermissionManagerInterface
     /**
      * Constructor with optional dependency injection
      *
-     * @param \Glueful\Auth\SessionCacheManager|null $sessionCacheManager Optional session cache manager
+     * @param \Glueful\Auth\SessionCacheManager|null $sessionCacheManager Deprecated and unused; kept for
+     *        backward compatibility. Will be removed in the next major version.
      */
-    public function __construct(
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($sessionCacheManager: BC only)
         ?\Glueful\Auth\SessionCacheManager $sessionCacheManager = null,
         ?ApplicationContext $context = null
     ) {
-        $this->sessionCacheManager = $sessionCacheManager;
         $this->context = $context;
     }
 
     /**
      * Get singleton instance of PermissionManager
      *
-     * @param \Glueful\Auth\SessionCacheManager|null $sessionCacheManager Optional session cache manager
-     *                                                                    for new instance
+     * @param \Glueful\Auth\SessionCacheManager|null $sessionCacheManager Deprecated and unused; kept for
+     *        backward compatibility. Will be removed in the next major version.
      * @return self
      */
     public static function getInstance(

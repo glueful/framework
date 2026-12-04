@@ -31,12 +31,16 @@ use Psr\Log\LoggerInterface;
  */
 class ExtensionsController extends BaseController
 {
-    public function __construct(
+    /**
+     * @param ExtensionManager $extensions Deprecated and unused (enable/disable runs through the
+     *        ExtensionSchemaExecutor); kept for backward compatibility. Will be removed in the next major.
+     */
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($extensions: BC only)
         ApplicationContext $context,
         private ExtensionCatalog $catalog,
         private ExtensionInstaller $installer,
         private HostCapability $host,
-        private ExtensionManager $extensions,
+        ExtensionManager $extensions,
         private LoggerInterface $auditLog,
     ) {
         parent::__construct($context);

@@ -160,22 +160,6 @@ class CacheInvalidationListener implements EventSubscriberInterface
     }
 
     /**
-     * @return array<int, string>
-     */
-    private function getKeysMatchingPattern(string $pattern): array
-    {
-        $keys = [];
-        $regex = str_replace(['*', ':'], ['.*', '\\:'], $pattern);
-        $regex = "/^{$regex}$/";
-        foreach ($this->cache->getAllKeys() as $key) {
-            if (preg_match($regex, $key) === 1) {
-                $keys[] = $key;
-            }
-        }
-        return $keys;
-    }
-
-    /**
      * @param array<int, string> $invalidatedKeys
      * @param string $reason
      * @param array<string, mixed> $metadata

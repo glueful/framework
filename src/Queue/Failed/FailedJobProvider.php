@@ -31,9 +31,6 @@ class FailedJobProvider
     /** @var string Failed jobs table name */
     private string $table;
 
-    /** @var int Kept for the constructor contract; not enforced (a retry is a new job) */
-    private int $maxRetries;
-
     /** @var int Days to keep failed jobs */
     private int $retentionDays;
     private ?ApplicationContext $context;
@@ -42,12 +39,13 @@ class FailedJobProvider
     /**
      * @param Connection|null $connection Database connection (optional)
      * @param string $table Table name for failed jobs
-     * @param int $maxRetries Kept for compatibility; not enforced (a retry is a new job)
+     * @param int $maxRetries Deprecated and unused (a retry is a new job); kept for backward
+     *        compatibility. Will be removed in the next major version.
      * @param int $retentionDays Days to keep failed jobs
      * @param QueueDriverInterface|null $requeueDriver Driver a retry pushes onto; defaults to the
      *        failure's own connection from the container's QueueManager
      */
-    public function __construct(
+    public function __construct( // @phpstan-ignore constructor.unusedParameter ($maxRetries: BC only)
         ?Connection $connection = null,
         string $table = 'queue_failed_jobs',
         int $maxRetries = 5,
@@ -58,7 +56,6 @@ class FailedJobProvider
         $this->context = $context;
         $this->db = $connection ?? Connection::fromContext($this->context);
         $this->table = $table;
-        $this->maxRetries = $maxRetries;
         $this->retentionDays = $retentionDays;
         $this->requeueDriver = $requeueDriver;
     }

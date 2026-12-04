@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Glueful\Console\Commands\Scaffold;
 
 use Glueful\Console\BaseCommand;
-use Glueful\Services\FileFinder;
 use Glueful\Storage\StorageManager;
 use Glueful\Storage\PathGuard;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -30,8 +29,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 )]
 class ControllerCommand extends BaseCommand
 {
-    private FileFinder $fileFinder;
-    private StorageManager $storage;
     /** Namespace of the generated controller (App\Controllers in an app, else legacy). */
     private string $namespace = 'Glueful\\Controllers';
 
@@ -66,8 +63,6 @@ class ControllerCommand extends BaseCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $this->initializeServices();
-
         /** @var string $controllerName */
         $controllerName = $input->getArgument('name');
         /** @var bool $resource */
@@ -159,7 +154,7 @@ class ControllerCommand extends BaseCommand
             @mkdir($controllersDir, 0755, true);
         }
 
-        // Check for existing files using FileFinder
+        // Check for existing files
         $disk = $this->makeStorage($controllersDir);
         if ($disk->fileExists($fileName) && !$force) {
             if (!$this->confirm("Controller file already exists: {$fileName}. Overwrite?", false)) {
@@ -724,21 +719,6 @@ PHP;
         $this->line('- Includes rate limiting and error handling');
         $this->line('- Uses repository pattern and dependency injection');
         $this->line('- Follows enterprise authentication and authorization');
-    }
-
-    private function initializeServices(): void
-    {
-        $this->fileFinder = $this->getService(FileFinder::class);
-        // StorageManager rooted at base path (created per-operation as needed)
-        $this->storage = new StorageManager([
-            'default' => 'local',
-            'disks' => [
-                'local' => [
-                    'driver' => 'local',
-                    'root' => base_path($this->getContext())
-                ]
-            ]
-        ], new PathGuard());
     }
 
     private function makeStorage(string $root): \League\Flysystem\FilesystemOperator

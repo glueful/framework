@@ -336,19 +336,6 @@ class SchedulerCommand extends BaseCommand
         }
     }
 
-    /**
-     * @param array<string, mixed> $jobs
-     */
-    private function displayExecutedJobs(array $jobs): void
-    {
-        foreach ($jobs as $job) {
-            $success = is_bool($job['success']) ? $job['success'] : false;
-            $status = $success === true ? '✅' : '❌';
-            $duration = isset($job['duration']) ? " ({$job['duration']}ms)" : '';
-            $this->io->text("  {$status} {$job['name']}{$duration}");
-        }
-    }
-
     private function displayWorkerStatus(int $runCount, int $startTime, int $interval): void
     {
         $uptime = time() - $startTime;

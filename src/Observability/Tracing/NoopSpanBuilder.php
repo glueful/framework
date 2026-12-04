@@ -7,9 +7,9 @@ namespace Glueful\Observability\Tracing;
 class NoopSpanBuilder implements SpanBuilderInterface
 {
     /**
-     * @param array<string, mixed> $attrs
+     * @param array<string, mixed> $attrs Accepted for parity with real span builders; discarded (no-op).
      */
-    public function __construct(private array $attrs = [])
+    public function __construct(array $attrs = []) // @phpstan-ignore constructor.unusedParameter (no-op discards)
     {
     }
 
