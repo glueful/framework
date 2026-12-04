@@ -746,28 +746,6 @@ class RequestUserContext
         self::$instances = [];
     }
 
-    /**
-     * Destructor to log cache performance
-     */
-    public function __destruct()
-    {
-        // Log cache performance for monitoring
-        if (self::getConfig('app.debug', false) === true) {
-            $stats = $this->getCacheStats();
-            error_log("RequestUserContext stats: " . json_encode($stats));
-        }
-    }
-
-    private static function getConfig(string $key, mixed $default = null): mixed
-    {
-        if (self::$context === null) {
-            return $default;
-        }
-
-        return config(self::$context, $key, $default);
-    }
-
-
 /** Inject the Gate (recommended via container) */
     public function setGate(\Glueful\Permissions\Gate $gate): void
     {

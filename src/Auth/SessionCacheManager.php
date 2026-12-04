@@ -186,7 +186,6 @@ class SessionCacheManager
             if (isset($enhancedUserData['uuid'])) {
                 $this->indexSessionByUser($enhancedUserData['uuid'], $sessionId, $sessionTtl);
             }
-            error_log("Session stored successfully with ID: {$sessionId} for user: {$enhancedUserData['uuid']}");
 
             // Cache permissions separately for faster access
             if (isset($enhancedUserData['permissions']) && isset($enhancedUserData['uuid'])) {
@@ -644,7 +643,7 @@ class SessionCacheManager
             ]);
         } catch (\Throwable $e) {
             // Log error but don't fail session creation
-            error_log("Failed to load permissions for user 1 {$userUuid}: " . $e->getMessage());
+            error_log("Failed to load permissions for user {$userUuid}: " . $e->getMessage());
             return array_merge($userData, [
             'permissions' => [],
             'roles' => [],

@@ -686,8 +686,9 @@ class SchemaBuilder implements SchemaBuilderInterface
                 $this->execute();
             }
         } catch (\Exception $e) {
+            // A migration that asked for an index must not carry on without it.
             $this->reset();
-            error_log("Failed to add index: " . $e->getMessage());
+            throw new \RuntimeException("Failed to add index: {$e->getMessage()}", 0, $e);
         }
 
         return $this;
@@ -725,23 +726,23 @@ class SchemaBuilder implements SchemaBuilderInterface
     {
         try {
             foreach ($foreignKeys as $fk) {
-                $table = $fk['table'];
-                $column = $fk['column'];
                 $references = $fk['references'] ?? $fk['reference_column'];
                 $on = $fk['on'] ?? $fk['reference_table'];
                 $name = $fk['name'] ?? null;
 
-                $tableBuilder = $this->alterTableBuilder($table);
-                $foreignKeyBuilder = $tableBuilder->foreign($column);
-                $foreignKeyBuilder
-                    ->references($references)
-                    ->on($on)
-                    ->execute();
-                $this->execute();
+                // Through alterTable(), which applies the constraint on every driver (a table
+                // rebuild on SQLite). The bare alter builder never ran the DDL there.
+                $this->alterTable($fk['table'], function ($table) use ($fk, $references, $on, $name): void {
+                    $foreignKey = $table->foreign($fk['column'])->references($references)->on($on);
+                    if (is_string($name) && $name !== '') {
+                        $foreignKey->name($name);
+                    }
+                });
             }
         } catch (\Exception $e) {
+            // A migration that asked for a constraint must not carry on without it.
             $this->reset();
-            error_log("Failed to add foreign key: " . $e->getMessage());
+            throw new \RuntimeException("Failed to add foreign key: {$e->getMessage()}", 0, $e);
         }
 
         return $this;

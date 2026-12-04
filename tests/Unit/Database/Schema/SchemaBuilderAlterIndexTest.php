@@ -52,6 +52,51 @@ final class SchemaBuilderAlterIndexTest extends TestCase
         self::assertFalse($this->sqliteIndexExists($conn, 'idx_items_status'));
     }
 
+    public function test_add_index_helper_throws_when_the_ddl_fails(): void
+    {
+        $conn = $this->sqliteConnection();
+        $schema = $conn->getSchemaBuilder();
+        $this->createItemsTable($conn);
+
+        $schema->addIndex([['table' => 'items', 'column' => 'status', 'name' => 'idx_items_status']]);
+
+        // Before, the failure was logged and the migration carried on without the index.
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Failed to add index');
+        $schema->addIndex([['table' => 'items', 'column' => 'status', 'name' => 'idx_items_status']]);
+    }
+
+    public function test_add_foreign_key_helper_creates_the_constraint(): void
+    {
+        $conn = $this->sqliteConnection();
+        $schema = $conn->getSchemaBuilder();
+        $this->createItemsTable($conn);
+        $schema->createTable('item_notes', function ($table): void {
+            $table->bigInteger('id')->primary()->autoIncrement();
+            $table->bigInteger('item_id');
+        });
+
+        // On SQLite this was a silent no-op: the alter builder never ran the DDL.
+        $schema->addForeignKey([['table' => 'item_notes', 'column' => 'item_id', 'references' => 'id', 'on' => 'items']]);
+
+        $keys = $conn->getPDO()->query('PRAGMA foreign_key_list(item_notes)')->fetchAll(\PDO::FETCH_ASSOC);
+        self::assertCount(1, $keys);
+        self::assertSame('items', $keys[0]['table']);
+    }
+
+    public function test_add_foreign_key_helper_throws_when_the_ddl_fails(): void
+    {
+        $conn = $this->sqliteConnection();
+        $schema = $conn->getSchemaBuilder();
+        $this->createItemsTable($conn);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Failed to add foreign key');
+        $schema->addForeignKey([
+            ['table' => 'no_such_table', 'column' => 'item_id', 'references' => 'id', 'on' => 'items'],
+        ]);
+    }
+
     public function test_schema_builder_drop_index_helper_drops_existing_index(): void
     {
         $conn = $this->sqliteConnection();

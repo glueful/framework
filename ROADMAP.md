@@ -21,6 +21,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 ## Milestones (subject to change)
 
+### 1.99.1 — Anadolu (Released 2026-12-04)
+- **`SchemaBuilder::addIndex()`/`addForeignKey()` throw on DDL failure** instead of logging and
+  returning; `addForeignKey()` now actually creates the constraint on SQLite (via `alterTable()`).
+- **No session IDs in `error_log`** on login; `RequestUserContext` no longer dumps stats from its destructor.
+- **`auth` middleware** drops a redundant second JWT decode.
+- Notes: patch; upgrade note for migrations whose index/FK DDL fails.
+
 ### 1.99.0 — Anadolu (Released 2026-12-04)
 - **Boot fails fast** — route loading, auth initialization and extension discovery/register/boot
   errors stop the app in every environment instead of serving it half-booted; a failing provider

@@ -6,6 +6,22 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.99.1] - 2026-12-04 — Anadolu
+
+Silent schema failures and noisy logs.
+
+### Fixed
+
+- **`SchemaBuilder::addIndex()` and `addForeignKey()` throw when the DDL fails.** Before, they caught the error, wrote it to `error_log`, and returned as if they had succeeded, so a migration could finish without the index or constraint it asked for. They now throw `RuntimeException` (with the driver error as previous), like `alterTable()` and `execute()` already did. `dropIndex()` and `dropForeignKey()` keep their `bool` result.
+- **`SchemaBuilder::addForeignKey()` creates the constraint on SQLite.** It ran through a bare alter builder that never executed the DDL there, so it was a silent no-op. It now goes through `alterTable()`, which rebuilds the table on SQLite, and it honours the definition's `name`.
+- **No session IDs in the error log.** `SessionCacheManager` wrote `Session stored successfully with ID: … for user: …` to `error_log` on every login. The line is removed.
+- **`RequestUserContext`** no longer dumps cache stats to `error_log` from its destructor when `app.debug` is on. That was the stray `RequestUserContext stats:` output in test runs.
+- **`auth` middleware** no longer decodes the session's stored JWT a second time after the provider has verified the request's token. The stored-expiry check (`expires_at`) is unchanged.
+
+### Upgrade Notes
+
+- A migration calling `$schema->addIndex([...])` or `$schema->addForeignKey([...])` whose DDL fails now stops with an exception instead of continuing. On SQLite, `addForeignKey()` now actually adds the constraint, so existing rows must satisfy it.
+
 ## [1.99.0] - 2026-12-04 — Anadolu
 
 Fail-fast boot, no process-wide session reads.

@@ -131,7 +131,7 @@ class AuthMiddleware implements RouteMiddleware
 
                 // Validate token expiration if enabled
                 if ($this->validateExpiration) {
-                    $expirationResult = $this->validateTokenExpiration($user, $request);
+                    $expirationResult = $this->validateTokenExpiration($user);
                     if ($expirationResult !== null) {
                         return $expirationResult;
                     }
@@ -280,12 +280,11 @@ class AuthMiddleware implements RouteMiddleware
     }
 
     /**
-     * Validate token expiration
-     */
-    /**
+     * Refuse a session whose stored expiry has passed.
+     *
      * @param array<string, mixed> $user
      */
-    private function validateTokenExpiration(array $user, Request $request): ?JsonResponse
+    private function validateTokenExpiration(array $user): ?JsonResponse
     {
         $now = time();
 
@@ -300,19 +299,8 @@ class AuthMiddleware implements RouteMiddleware
             }
         }
 
-        // Validate JWT expiration if using JWT
-        if (isset($user['access_token']) && is_string($user['access_token'])) {
-            if (class_exists('\\Glueful\\Auth\\JWTService')) {
-                try {
-                    if (call_user_func(['\\Glueful\\Auth\\JWTService', 'isExpired'], $user['access_token'])) {
-                        return $this->tokenExpired(false);
-                    }
-                } catch (\Exception $e) {
-                    $this->logError('JWT validation failed', $e, $request);
-                    return $this->invalidToken();
-                }
-            }
-        }
+        // The JWT itself (signature, exp, nbf, iat) was verified by the provider that
+        // authenticated the request; decoding it again here only repeated that work.
 
         return null;
     }
