@@ -289,7 +289,8 @@ class EncryptionService
         $ciphertext = $parts[5];
         $tag = $parts[6];
 
-        if ($keyId === '' || $nonce === '' || $tag === '' || $ciphertext === '') {
+        // An empty ciphertext is valid: encrypting '' yields zero bytes plus the GCM tag.
+        if ($keyId === '' || $nonce === '' || $tag === '') {
             return null;
         }
 

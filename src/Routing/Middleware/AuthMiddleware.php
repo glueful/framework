@@ -111,7 +111,6 @@ class AuthMiddleware implements RouteMiddleware
         $requestId = is_string($requestIdValue) ? $requestIdValue : uniqid('req_', true);
 
         try {
-            // Extract token using TokenManager for consistency
             $token = $this->extractAuthenticationCredentials($request);
 
             if ($token === null) {
@@ -202,25 +201,16 @@ class AuthMiddleware implements RouteMiddleware
     }
 
     /**
-     * Extract authentication credentials from request using TokenManager
-     *
-     * Uses TokenManager for consistent token extraction across framework.
-     * Individual authentication providers will handle their specific token types.
+     * Find the credential on the request: a Bearer token, then an API key, then (outside
+     * long-running workers) TokenManager's server-level lookup. Only gates "credentials
+     * present" and labels logs; the providers authenticate from the request themselves.
      */
     private function extractAuthenticationCredentials(Request $request): ?string
     {
-        // Use TokenManager for consistent token extraction across framework
-        if (class_exists('\\Glueful\\Auth\\TokenManager')) {
-            $token = $this->getTokenManager()->extractTokenFromRequest();
-            if ($token !== null) {
-                return $token;
-            }
-        }
-
-        // Fallback: extract directly from the Symfony Request
-        // This handles cases where the PSR-7 RequestContext doesn't have
-        // the Authorization header (e.g., certain server configurations)
-        $token = $this->extractTokenFallback($request);
+        // The request being handled comes first. TokenManager reads the container's
+        // RequestContext and the process-wide header functions, which can belong to another
+        // request in a long-running worker or under a programmatic $app->handle($request).
+        $token = $this->extractTokenFromRequest($request);
         if ($token !== null) {
             return $token;
         }
@@ -232,7 +222,24 @@ class AuthMiddleware implements RouteMiddleware
             $allowQuery = $this->context !== null
                 && (bool) config($this->context, 'security.api_keys.allow_query_param', false);
 
-            return ApiKeyAuthenticationProvider::apiKeyFromRequest($request, $allowQuery);
+            $apiKey = ApiKeyAuthenticationProvider::apiKeyFromRequest($request, $allowQuery);
+            if ($apiKey !== null) {
+                return $apiKey;
+            }
+        }
+
+        // Last resort for SAPIs that strip Authorization from the server bag (e.g. some Apache
+        // setups, where only apache_request_headers() still has it). Never in a long-running
+        // worker, where those globals may hold a previous request's credentials.
+        if (!(bool) env('APP_LONG_RUNNING', false)) {
+            try {
+                $token = $this->getTokenManager()->extractTokenFromRequest();
+            } catch (\RuntimeException) {
+                $token = null;
+            }
+            if ($token !== null) {
+                return $token;
+            }
         }
 
         return null;
@@ -255,12 +262,7 @@ class AuthMiddleware implements RouteMiddleware
 
         // Try authentication with configured providers
         if (count($this->providerNames) > 0) {
-            try {
-                $user = $this->authManager->authenticateWithProviders(array_values($this->providerNames), $request);
-            } catch (\Error) {
-                // Method doesn't exist, fallback to single auth
-                $user = $this->authManager->authenticate($request);
-            }
+            $user = $this->authManager->authenticateWithProviders(array_values($this->providerNames), $request);
         } else {
             $user = $this->authManager->authenticate($request);
         }
@@ -317,11 +319,8 @@ class AuthMiddleware implements RouteMiddleware
 
     /**
      * Fallback token extraction when TokenManager is not available
-     *
-     * This is a minimal fallback that should rarely be used.
-     * In normal operation, TokenManager should always be available.
      */
-    private function extractTokenFallback(Request $request): ?string
+    private function extractTokenFromRequest(Request $request): ?string
     {
         // Check Authorization header for Bearer token
         $authHeader = $request->headers->get('Authorization');
@@ -348,51 +347,7 @@ class AuthMiddleware implements RouteMiddleware
      */
     private function isAdmin(array|object $user): bool
     {
-        // Use auth manager's isAdmin if available
-        try {
-            if (is_array($user)) {
-                return $this->authManager->isAdmin($user);
-            }
-            // Convert object to array for auth manager
-            $userArray = (array)$user;
-            return $this->authManager->isAdmin($userArray);
-        } catch (\Error) {
-            // Method doesn't exist, fallback to manual check
-        }
-
-        // Check various admin indicators
-        if (is_array($user)) {
-            // Check array keys
-            if (isset($user['role']) && $user['role'] === 'admin') {
-                return true;
-            }
-            if (isset($user['is_admin']) && $user['is_admin'] === true) {
-                return true;
-            }
-            if (isset($user['roles']) && is_array($user['roles'])) {
-                return in_array('admin', $user['roles'], true);
-            }
-        } else {
-            // Check object properties
-            if (property_exists($user, 'role') && $user->role === 'admin') {
-                return true;
-            }
-            if (property_exists($user, 'is_admin') && $user->is_admin) {
-                return true;
-            }
-            if (property_exists($user, 'roles') && is_array($user->roles)) {
-                return in_array('admin', $user->roles, true);
-            }
-            // Check methods
-            if (method_exists($user, 'hasRole')) {
-                return $user->hasRole('admin');
-            }
-            if (method_exists($user, 'isAdmin')) {
-                return $user->isAdmin();
-            }
-        }
-
-        return false;
+        return $this->authManager->isAdmin(is_array($user) ? $user : (array) $user);
     }
 
     /**
@@ -463,7 +418,7 @@ class AuthMiddleware implements RouteMiddleware
             'ip' => $request->getClientIp(),
             'user_agent' => $request->headers->get('User-Agent'),
             'request_id' => $requestId,
-            'token_prefix' => $token !== null ? substr($token, 0, 10) : null
+            'token_fingerprint' => $token !== null ? self::tokenFingerprint($token) : null
         ]);
     }
 
@@ -488,7 +443,7 @@ class AuthMiddleware implements RouteMiddleware
             'ip' => $request->getClientIp(),
             'user_agent' => $request->headers->get('User-Agent'),
             'request_id' => $requestId,
-            'token_prefix' => $token !== null ? substr($token, 0, 10) : null
+            'token_fingerprint' => $token !== null ? self::tokenFingerprint($token) : null
         ]);
     }
 
@@ -537,7 +492,7 @@ class AuthMiddleware implements RouteMiddleware
                 [
                     'user_id' => $user['id'] ?? $user['uuid'] ?? null,
                     'provider' => $user['auth_provider'] ?? 'unknown',
-                    'token_prefix' => $token !== null ? substr($token, 0, 10) : null
+                    'token_fingerprint' => $token !== null ? self::tokenFingerprint($token) : null
                 ]
             ));
         }
@@ -590,6 +545,16 @@ class AuthMiddleware implements RouteMiddleware
         }
 
         return new TokenManager($this->context);
+    }
+
+    /**
+     * A short, non-reversible tag for correlating log lines and events with a credential.
+     * Never a slice of the credential itself: for API keys and opaque tokens a prefix is
+     * a real share of the secret.
+     */
+    private static function tokenFingerprint(string $token): string
+    {
+        return substr(hash('sha256', $token), 0, 12);
     }
 
     /**

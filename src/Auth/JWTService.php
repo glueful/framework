@@ -14,8 +14,11 @@ use Glueful\Bootstrap\ApplicationContext;
  */
 class JWTService
 {
-    /** @var string JWT secret key */
-    private static string $key;
+    /** Allowance for clock drift between nodes when checking `nbf` and `iat`. */
+    private const CLOCK_SKEW_SECONDS = 60;
+
+    /** @var string|null JWT secret key, read from the context on first use */
+    private static ?string $key = null;
 
     /** @var string Default hashing algorithm */
     private static string $algorithm = 'HS256';
@@ -28,9 +31,9 @@ class JWTService
      *
      * @throws \RuntimeException If JWT key is not configured
      */
-    private static function initialize(): void
+    private static function initialize(): string
     {
-        if (!isset(self::$key)) {
+        if (self::$key === null) {
             if (self::$context === null) {
                 throw new \RuntimeException('JWT key not configured');
             }
@@ -50,11 +53,19 @@ class JWTService
             }
             self::$algorithm = $normalizedAlgorithm;
         }
+
+        return self::$key;
     }
 
+    /**
+     * Point the service at a context. The key and algorithm are re-read from it on next use,
+     * so switching contexts never keeps signing with the previous one's key.
+     */
     public static function setContext(ApplicationContext $context): void
     {
         self::$context = $context;
+        self::$key = null;
+        self::$algorithm = 'HS256';
     }
 
     /**
@@ -68,7 +79,7 @@ class JWTService
      */
     public static function generate(array $payload, int $expiration = 900): string
     {
-        self::initialize();
+        $key = self::initialize();
 
         // Lock to HS256 to match signing logic
         $header = [
@@ -84,7 +95,7 @@ class JWTService
         $payloadEncoded = self::base64UrlEncode(json_encode($payload, JSON_THROW_ON_ERROR));
 
         $data = $headerEncoded . '.' . $payloadEncoded;
-        $signature = hash_hmac(self::getHmacAlgorithm(self::$algorithm), $data, self::$key, true);
+        $signature = hash_hmac(self::getHmacAlgorithm(self::$algorithm), $data, $key, true);
 
         $signatureEncoded = self::base64UrlEncode($signature);
 
@@ -101,7 +112,7 @@ class JWTService
      */
     public static function decode(string $token): ?array
     {
-        self::initialize();
+        $key = self::initialize();
 
         // Revocation is enforced via DB-backed checks outside this class
 
@@ -126,7 +137,7 @@ class JWTService
         $signature = hash_hmac(
             self::getHmacAlgorithm(self::$algorithm),
             $headerEncoded . '.' . $payloadEncoded,
-            self::$key,
+            $key,
             true
         );
 
@@ -148,11 +159,17 @@ class JWTService
             return null;
         }
 
-        if (isset($payload['nbf']) && (!self::isNumericDate($payload['nbf']) || (int) $payload['nbf'] > $now)) {
+        if (
+            isset($payload['nbf'])
+            && (!self::isNumericDate($payload['nbf']) || (int) $payload['nbf'] > $now + self::CLOCK_SKEW_SECONDS)
+        ) {
             return null;
         }
 
-        if (isset($payload['iat']) && (!self::isNumericDate($payload['iat']) || (int) $payload['iat'] > $now)) {
+        if (
+            isset($payload['iat'])
+            && (!self::isNumericDate($payload['iat']) || (int) $payload['iat'] > $now + self::CLOCK_SKEW_SECONDS)
+        ) {
             return null;
         }
 
@@ -278,8 +295,8 @@ class JWTService
 
         $header = ['typ' => 'JWT', 'alg' => 'RS256'];
 
-        $headerEncoded = self::base64UrlEncode((string) json_encode($header, JSON_UNESCAPED_SLASHES));
-        $payloadEncoded = self::base64UrlEncode((string) json_encode($claims, JSON_UNESCAPED_SLASHES));
+        $headerEncoded = self::base64UrlEncode(json_encode($header, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $payloadEncoded = self::base64UrlEncode(json_encode($claims, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
 
         $signingInput = $headerEncoded . '.' . $payloadEncoded;
 

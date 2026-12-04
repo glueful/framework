@@ -39,6 +39,16 @@ final class EncryptionServiceTest extends TestCase
         $this->assertStringContainsString('$', $encrypted);
     }
 
+    public function testAnEmptyStringRoundTrips(): void
+    {
+        $service = new EncryptionService($this->makeContext());
+        $encrypted = $service->encrypt('');
+
+        $this->assertTrue($service->isEncrypted($encrypted));
+        $this->assertSame('', $service->decrypt($encrypted));
+        $this->assertSame('', $service->decryptBinary($service->encryptBinary('')));
+    }
+
     public function testDecryptReturnsOriginalValue(): void
     {
         $service = new EncryptionService($this->makeContext());
