@@ -8,6 +8,20 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.102.1] - 2026-12-05 — Arkab
+
+More request isolation for long-running workers.
+
+### Upgrade Notes
+
+- In a long-running worker, a transaction still open when a request ends is now rolled back and a warning is logged. Commit or roll back every transaction you begin within the request.
+
+### Fixed
+
+- **Services that get `Request` from the container saw the first request in a long-running worker.** The container's `Request` (and its `'request'` alias) was built once from the globals, so in a worker `SecurityManager`, `AuthenticationService`, `Cors`, `RequestHelper`, `ValidatedRequest` and anything else resolving it read the first request's path, headers and client IP. `Application::handle()` now binds the request it is handling. PHP-FPM was not affected.
+- **A transaction a request left open carried into the next request in a long-running worker.** Database handles are shared by the whole process, so a request that began a transaction and never committed or rolled it back made the next request's writes part of it, and the connection's transaction level stayed raised, so its next `begin()` created a savepoint instead of a transaction. At the end of each request (`terminate()`), open transactions are now rolled back and a warning is logged (new `Connection::rollBackAbandonedTransactions()`). Nothing is rolled back at the start of a request, so a test that wraps `handle()` in its own transaction is unaffected. Pooled connections already rolled back on release.
+- **`Container::load()` now replaces a service that was already resolved.** The development container kept serving the old instance after a re-pin; the compiled production container already replaced it.
+
 ## [1.102.0] - 2026-12-05 — Arkab
 
 Request isolation for long-running workers.
