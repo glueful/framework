@@ -84,6 +84,12 @@ class Connection implements DatabaseInterface
     private static int $instanceSequence = 0;
 
     /**
+     * @var \WeakMap<self, true>|null Live connections, so the end of a request can find a
+     *                                transaction one of them left open.
+     */
+    private static ?\WeakMap $live = null;
+
+    /**
      * @var string|null Lazily-assigned per-connection namespace for the soft-delete
      *                  column-existence cache.
      */
@@ -164,6 +170,8 @@ class Connection implements DatabaseInterface
     public function __construct(array $config = [], ?ApplicationContext $context = null)
     {
         $this->context = $context;
+        self::$live ??= new \WeakMap();
+        self::$live[$this] = true;
         $this->resilienceLogger = new QueryLogger(null, $this->context);
         $this->config = array_merge($this->loadConfig(), $config);
         // Fallback to env() when config is not available (e.g., during CLI bootstrap)
@@ -1323,6 +1331,81 @@ class Connection implements DatabaseInterface
 
             throw $classified;
         }
+    }
+
+    /**
+     * Roll back transactions a finished request left open.
+     *
+     * Database handles are shared by the whole process, so in a long-running worker a
+     * transaction one request began and never committed or rolled back would swallow the next
+     * request's writes, and the connection's transaction level would stay raised (its next
+     * begin() would create a savepoint instead of a transaction). Call this only when no
+     * transaction can legitimately be open, at the end of a request. Never opens a connection.
+     *
+     * @return int The number of open transactions found and rolled back
+     */
+    public static function rollBackAbandonedTransactions(): int
+    {
+        $rolledBack = 0;
+
+        foreach (self::$live ?? [] as $connection => $_) {
+            if ($connection->rollBackOpenTransaction()) {
+                $rolledBack++;
+            }
+        }
+
+        // Handles no live Connection holds any more (their Connection was released).
+        foreach (self::$instances as $key => $pdo) {
+            try {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                    $rolledBack++;
+                }
+            } catch (\PDOException) {
+                unset(self::$instances[$key]); // unusable: the next connection opens a new one
+            }
+        }
+
+        return $rolledBack;
+    }
+
+    /**
+     * Roll back every level of an open transaction on the handle this connection holds and
+     * reset its transaction level. A handle that cannot be rolled back is discarded.
+     */
+    private function rollBackOpenTransaction(): bool
+    {
+        try {
+            if (!$this->hasActiveTransaction()) {
+                return false;
+            }
+
+            $pdo = $this->currentPdo();
+            $open = $pdo !== null && $pdo->inTransaction();
+
+            if ($open && $this->transactionManager !== null) {
+                while ($this->transactionManager->isActive()) {
+                    $this->transactionManager->rollback();
+                }
+            } else {
+                // Level raised with no transaction on the handle (e.g. ended by an implicit commit).
+                $this->transactionManager = null;
+            }
+
+            if ($pdo !== null && $pdo->inTransaction()) {
+                $pdo->rollBack(); // begun on the raw handle, bypassing the manager
+            }
+        } catch (\Throwable) {
+            $this->invalidate();
+        }
+
+        $this->resilienceLogger->logEvent(
+            'connection.transaction.abandoned',
+            ['engine' => $this->engine],
+            'warning'
+        );
+
+        return true;
     }
 
     /**

@@ -679,6 +679,8 @@ final class ConnectionResilienceTest extends TestCase
 
         self::assertArrayNotHasKey('__construct', $owners, 'the constructor must not index self::$instances directly');
         self::assertArrayNotHasKey('getPDO', $owners, 'the lazy fallback must not index self::$instances directly');
+        // Walks every cached handle and only removes an entry by the (canonical) key it iterated.
+        unset($owners['rollBackAbandonedTransactions']);
         foreach ($owners as $name => $body) {
             self::assertStringContainsString(
                 '$this->connectionKey()',

@@ -23,6 +23,14 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.102.1 — Arkab (Released 2026-12-05)
+- **The container's `Request` is the request being handled** — `Application::handle()` binds it, so services
+  resolving `Request`/`'request'` in a worker no longer see the first request.
+- **Abandoned transactions rolled back at request end** (`Connection::rollBackAbandonedTransactions()`), with a
+  warning; the connection's transaction level is reset.
+- `Container::load()` replaces an already-resolved service, matching the compiled container.
+- Notes: patch; no configuration or schema changes.
+
 ### 1.102.0 — Arkab (Released 2026-12-05)
 - **Security: long-running workers no longer attach the first request's user to later requests.**
   `AuthMiddleware` keeps enriched `auth.*` attributes only when they match the user this request
