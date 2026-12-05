@@ -222,53 +222,15 @@ class LockdownMiddleware implements RouteMiddleware
     }
 
     /**
-     * Get client IP address with comprehensive proxy support
+     * Get the client IP address. Forwarding headers count only from a configured trusted
+     * proxy (security.trusted_proxies), as in Symfony's Request::getClientIp().
      *
      * @param Request $request Request object
      * @return string Client IP address
      */
     private function getClientIP(Request $request): string
     {
-        // Try Symfony's built-in method first
-        $clientIp = $request->getClientIp();
-        if ($clientIp !== null) {
-            return $clientIp;
-        }
-
-        // Fallback to manual header checking for additional proxy support
-        $headers = [
-            'HTTP_CF_CONNECTING_IP',     // Cloudflare
-            'HTTP_X_FORWARDED_FOR',      // Standard proxy
-            'HTTP_X_REAL_IP',            // Nginx proxy
-            'HTTP_X_FORWARDED',          // Proxy
-            'HTTP_FORWARDED_FOR',        // Proxy
-            'HTTP_FORWARDED',            // RFC 7239
-            'REMOTE_ADDR'                // Direct connection
-        ];
-
-        foreach ($headers as $header) {
-            if (isset($_SERVER[$header]) && $_SERVER[$header] !== '') {
-                $ip = $_SERVER[$header];
-
-                // Handle comma-separated list (X-Forwarded-For)
-                if (strpos($ip, ',') !== false) {
-                    $ip = trim(explode(',', $ip)[0]);
-                }
-
-                // Validate IP and exclude private/reserved ranges for public IPs
-                $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
-                if (filter_var($ip, FILTER_VALIDATE_IP, $flags) !== false) {
-                    return $ip;
-                }
-
-                // Allow private IPs if that's all we have
-                if (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
-                    return $ip;
-                }
-            }
-        }
-
-        return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        return $request->getClientIp() ?? '127.0.0.1';
     }
 
     /**

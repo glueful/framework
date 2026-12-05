@@ -9,6 +9,7 @@ use Glueful\Security\RandomStringGenerator;
 use Glueful\Cache\CacheStore;
 use Glueful\Auth\SessionCacheManager;
 use Glueful\Auth\JWTService;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Utility Functions
@@ -218,7 +219,7 @@ class Utils
                 $container = self::$context->getContainer();
                 if ($container->has('request')) {
                     $request = $container->get('request');
-                    if ($request instanceof \Symfony\Component\HttpFoundation\Request) {
+                    if ($request instanceof Request) {
                         $user = $request->attributes->get('user');
                         if (is_array($user) && isset($user['uuid'])) {
                             return [
@@ -360,38 +361,15 @@ class Utils
     }
 
     /**
-     * Get client IP address with proxy support
+     * Get the client IP address of the current ($_SERVER) request. Forwarding headers count
+     * only from a configured trusted proxy (security.trusted_proxies), as in Symfony's
+     * Request::getClientIp().
      *
      * @return string Client IP address
      */
     public static function getClientIp(): string
     {
-        // Check for forwarded IP from load balancer/proxy
-        $headers = [
-            'HTTP_CF_CONNECTING_IP',     // Cloudflare
-            'HTTP_X_FORWARDED_FOR',      // Standard proxy header
-            'HTTP_X_REAL_IP',            // Nginx proxy
-            'HTTP_X_FORWARDED',          // Proxy header
-            'HTTP_X_CLUSTER_CLIENT_IP',  // Cluster
-            'HTTP_FORWARDED_FOR',        // Proxy header
-            'HTTP_FORWARDED',            // RFC 7239
-            'HTTP_CLIENT_IP',            // Proxy header
-        ];
-
-        foreach ($headers as $header) {
-            if (isset($_SERVER[$header]) && $_SERVER[$header] !== '') {
-                $ips = explode(',', $_SERVER[$header]);
-                $ip = trim($ips[0]);
-
-                // Validate IP format
-                $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
-                if (filter_var($ip, FILTER_VALIDATE_IP, $flags) !== false) {
-                    return $ip;
-                }
-            }
-        }
-
-        return $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+        return (new Request(server: $_SERVER))->getClientIp() ?? 'unknown';
     }
 
     /**
