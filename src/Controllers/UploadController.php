@@ -12,7 +12,6 @@ use Glueful\Controllers\DTOs\UploadResultData;
 use Glueful\Helpers\RequestHelper;
 use Glueful\Helpers\Utils;
 use Glueful\Http\Response;
-use Glueful\Http\Exceptions\Domain\BusinessLogicException;
 use Glueful\Repository\BlobRepository;
 use Glueful\Routing\Attributes\ApiOperation;
 use Glueful\Routing\Attributes\ApiRequestBody;
@@ -31,8 +30,9 @@ use Glueful\Uploader\Contracts\BlobCreatedHook;
 use Glueful\Uploader\Contracts\BlobPublicUrlProvider;
 use Glueful\Uploader\Contracts\NullBlobAccessPolicy;
 use Glueful\Uploader\Contracts\NullBlobCreatedHook;
+use Glueful\Uploader\BlobAccessGate;
+use Glueful\Uploader\BlobResponder;
 use Glueful\Uploader\BlobVariantRenderer;
-use Glueful\Uploader\BlobVariantStore;
 use Glueful\Uploader\BlobVersion;
 use Glueful\Uploader\FileUploader;
 use Glueful\Uploader\Jobs\GenerateBlobVariantsJob;
@@ -41,7 +41,6 @@ use Glueful\Validation\ValidationException;
 use Glueful\Support\SignedUrl;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -55,6 +54,8 @@ class UploadController extends BaseController
     private BlobCreatedHook $createdHook;
     private BlobAccessPolicy $accessPolicy;
     private LoggerInterface $logger;
+    private BlobResponder $responder;
+    private BlobAccessGate $access;
 
     public function __construct(
         ApplicationContext $context,
@@ -63,7 +64,7 @@ class UploadController extends BaseController
         StorageManager $storage,
         UrlGenerator $urls,
         private readonly ?MediaProcessorInterface $media = null,
-        private readonly ?ImageSecurityValidator $imageSecurity = null,
+        ?ImageSecurityValidator $imageSecurity = null,
         ?BlobCreatedHook $createdHook = null,
         ?BlobAccessPolicy $accessPolicy = null,
         ?LoggerInterface $logger = null,
@@ -77,6 +78,8 @@ class UploadController extends BaseController
         $this->createdHook = $createdHook ?? new NullBlobCreatedHook();
         $this->accessPolicy = $accessPolicy ?? new NullBlobAccessPolicy();
         $this->logger = $logger ?? new NullLogger();
+        $this->responder = new BlobResponder($context, $storage, $media, $imageSecurity);
+        $this->access = new BlobAccessGate($context, $this->accessPolicy);
     }
 
     #[ApiOperation(
@@ -107,7 +110,7 @@ class UploadController extends BaseController
             return Response::notFound('Uploads are disabled');
         }
 
-        if ($this->requiresAuthFor('upload') && Utils::getUser() === null) {
+        if ($this->access->requiresAuthFor('upload') && Utils::getUser() === null) {
             return Response::unauthorized('Authentication required');
         }
 
@@ -168,7 +171,7 @@ class UploadController extends BaseController
 
             $blobUuid = (string) ($result['blob_uuid'] ?? '');
             try {
-                $this->createdHook->onBlobCreated($blobUuid, $this->authenticatedUserUuid());
+                $this->createdHook->onBlobCreated($blobUuid, $this->access->authenticatedUserUuid());
             } catch (\Throwable $exception) {
                 $this->compensateOwnerlessBlob($uploader, $blobUuid, (string) ($result['path'] ?? ''));
                 $this->logger->error('upload.tenant_attribution_failed', [
@@ -239,7 +242,7 @@ class UploadController extends BaseController
     #[ApiResponse(404, description: 'Blob not found')]
     public function info(Request $request, string $uuid): BlobInfoData|Response
     {
-        if ($this->requiresAuthFor('info') && Utils::getUser() === null) {
+        if ($this->access->requiresAuthFor('info') && Utils::getUser() === null) {
             return Response::unauthorized('Authentication required');
         }
 
@@ -250,7 +253,7 @@ class UploadController extends BaseController
 
         $allowed = $this->accessPolicy->authorizeAccess(
             $blob,
-            new BlobAccessContext(BlobAction::INFO, $this->authenticatedUserUuid(), false),
+            new BlobAccessContext(BlobAction::INFO, $this->access->authenticatedUserUuid(), false),
         );
         if (!$allowed) {
             return Response::notFound('Blob not found');
@@ -299,20 +302,20 @@ class UploadController extends BaseController
         }
 
         // Check access based on visibility and auth
-        $signatureValid = $this->hasValidSignature($request);
-        $accessDenied = $this->checkBlobAccess($request, $blob, $signatureValid);
+        $signatureValid = $this->access->hasValidSignature($request);
+        $accessDenied = $this->access->checkBlobAccess($request, $blob, $signatureValid);
         if ($accessDenied !== null) {
             return $accessDenied;
         }
         $allowed = $this->accessPolicy->authorizeAccess(
             $blob,
-            new BlobAccessContext(BlobAction::VIEW, $this->authenticatedUserUuid(), $signatureValid),
+            new BlobAccessContext(BlobAction::VIEW, $this->access->authenticatedUserUuid(), $signatureValid),
         );
         if (!$allowed) {
             return Response::notFound('Blob not found');
         }
-        $shareable = $this->isShareable($blob, $signatureValid, $allowed);
-        $cacheControl = $this->cacheControlFor($request, $blob, $shareable);
+        $shareable = $this->access->isShareable($blob, $signatureValid, $allowed);
+        $cacheControl = $this->responder->cacheControlFor($request, $blob, $shareable);
 
         $disk = $this->resolveDisk($blob);
         $path = (string) ($blob['url'] ?? '');
@@ -334,7 +337,7 @@ class UploadController extends BaseController
         ) {
             // The blob's size and last update version the variant: an image changed in place
             // keeps its uuid, and must not be answered from the old variant or its ETag.
-            return $this->serveResizedImage($request, $blob, $resize, $cacheControl, $shareable);
+            return $this->responder->variant($request, $blob, $resize, $cacheControl, $shareable);
         }
 
         // No media processor bound: width/height/quality fall through to serving
@@ -347,7 +350,7 @@ class UploadController extends BaseController
 
         $size = isset($blob['size']) ? (int) $blob['size'] : null;
 
-        return $this->serveFile($request, $disk, $path, $mime, $size, $cacheControl);
+        return $this->responder->file($request, $disk, $path, $mime, $size, $cacheControl);
     }
 
     /**
@@ -380,7 +383,7 @@ class UploadController extends BaseController
 
         $allowed = $this->accessPolicy->authorizeAccess(
             $blob,
-            new BlobAccessContext(BlobAction::SIGN, $this->authenticatedUserUuid(), false),
+            new BlobAccessContext(BlobAction::SIGN, $this->access->authenticatedUserUuid(), false),
         );
         if (!$allowed) {
             return Response::notFound('Blob not found');
@@ -422,7 +425,7 @@ class UploadController extends BaseController
     #[ApiResponse(404, description: 'Blob not found')]
     public function delete(Request $request, string $uuid): BlobDeletedData|Response
     {
-        if ($this->requiresAuthFor('delete') && Utils::getUser() === null) {
+        if ($this->access->requiresAuthFor('delete') && Utils::getUser() === null) {
             return Response::unauthorized('Authentication required');
         }
 
@@ -433,7 +436,7 @@ class UploadController extends BaseController
 
         $allowed = $this->accessPolicy->authorizeAccess(
             $blob,
-            new BlobAccessContext(BlobAction::DELETE, $this->authenticatedUserUuid(), false),
+            new BlobAccessContext(BlobAction::DELETE, $this->access->authenticatedUserUuid(), false),
         );
         if (!$allowed) {
             return Response::notFound('Blob not found');
@@ -472,388 +475,6 @@ class UploadController extends BaseController
             'format' => is_string($format) && $format !== '' ? $format : null,
             'fit' => is_string($fit) && $fit !== '' ? $fit : null,
         ];
-    }
-
-    /**
-     * A resized copy: the stored one when there is one (BlobVariantStore), else rendered and stored.
-     * A stored copy anyone may see, on a disk that signs URLs, is a redirect to the store itself.
-     *
-     * @param array<string, mixed> $blob
-     * @param array<string, int|string|null> $resize
-     */
-    private function serveResizedImage(
-        Request $request,
-        array $blob,
-        array $resize,
-        ?string $cacheControl = null,
-        bool $shareable = false,
-    ): Response|\Symfony\Component\HttpFoundation\Response {
-        $storeEnabled = (bool) $this->getConfig('uploads.image_processing.cache_enabled', true);
-        $cacheTtl = (int) $this->getConfig('uploads.image_processing.cache_ttl', 604800);
-        $allowedFormats = (array) $this->getConfig('uploads.image_processing.allowed_formats', []);
-        $etagEnabled = (bool) $this->getConfig('uploads.response.enable_etag', true);
-        $cacheControl ??= $this->getCacheControl($cacheTtl);
-
-        $format = $resize['format'] ?? null;
-        if (
-            $format !== null
-            && $allowedFormats !== []
-            && !in_array($format, $allowedFormats, true)
-        ) {
-            return Response::error('Unsupported image format', Response::HTTP_BAD_REQUEST);
-        }
-
-        // The blob's size and last update version the copy: an image changed in place keeps its
-        // uuid, and must not be answered from the old copy or its ETag.
-        $version = (string) ($blob['updated_at'] ?? '') . '|' . (string) ($blob['size'] ?? '');
-        $etag = '"' . md5($this->buildCacheKey((string) ($blob['uuid'] ?? ''), $resize, $version)) . '"';
-
-        if ($etagEnabled) {
-            $ifNoneMatch = $request->headers->get('If-None-Match');
-            if ($ifNoneMatch !== null && $ifNoneMatch === $etag) {
-                return new \Symfony\Component\HttpFoundation\Response('', 304, [
-                    'ETag' => $etag,
-                    'Cache-Control' => $cacheControl,
-                    'X-Content-Type-Options' => 'nosniff',
-                ]);
-            }
-        }
-
-        $expected = BlobVariantRenderer::expectedMime((string) ($blob['mime_type'] ?? ''), $resize);
-        $store = $storeEnabled ? $this->variantStore() : null;
-        // A signed URL is good for anyone holding it, so only a copy anyone may see is sent there.
-        $signed = $shareable ? $store?->temporaryUrl($blob, $resize, $expected) : null;
-        if ($signed !== null && $store !== null) {
-            return new \Symfony\Component\HttpFoundation\RedirectResponse($signed, 302, [
-                // Half the URL's life, so a cache never hands out one that has expired.
-                'Cache-Control' => 'public, max-age=' . max(1, intdiv($store->redirectTtl(), 2)),
-                'X-Content-Type-Options' => 'nosniff',
-            ]);
-        }
-        $stored = $store?->get($blob, $resize, $expected);
-        if ($stored !== null) {
-            return $this->binaryResponse($stored, $expected, $cacheControl, $etagEnabled ? $etag : null);
-        }
-
-        // show() serves the original when the media seam is absent, so this path is unreachable
-        // with a null processor — but say so loudly if it happens.
-        if ($this->media === null) {
-            throw new \RuntimeException('serveResizedImage() requires the media processor seam.');
-        }
-        $renderer = BlobVariantRenderer::fromContext($this->getContext(), $this->media, $this->imageSecurity);
-        if ($renderer === null) {
-            throw new \RuntimeException('serveResizedImage() requires the media processor seam.');
-        }
-        try {
-            ['data' => $data, 'mime' => $mime] = $renderer->render($blob, $resize);
-        } catch (BusinessLogicException $e) {
-            return Response::error($e->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
-        // A copy that came back in another type than asked for would be stored under a name nothing
-        // reads: it is served, not stored.
-        if ($store !== null && $mime === $expected) {
-            $store->put($blob, $resize, $mime, $data);
-        }
-
-        return $this->binaryResponse($data, $mime, $cacheControl, $etagEnabled ? $etag : null);
-    }
-
-    private function variantStore(): BlobVariantStore
-    {
-        $container = $this->getContext()->getContainer();
-        if ($container->has(BlobVariantStore::class)) {
-            $store = $container->get(BlobVariantStore::class);
-            if ($store instanceof BlobVariantStore) {
-                return $store;
-            }
-        }
-
-        return BlobVariantStore::fromContext($this->getContext());
-    }
-
-    /**
-     * Serve a file with optional Range request support and ETag headers.
-     */
-    private function serveFile(
-        Request $request,
-        string $disk,
-        string $path,
-        string $mime,
-        ?int $fileSize = null,
-        ?string $cacheControl = null,
-    ): Response|BinaryFileResponse|StreamedResponse|\Symfony\Component\HttpFoundation\Response {
-        $rangeEnabled = (bool) $this->getConfig('uploads.response.enable_range_requests', true);
-        $etagEnabled = (bool) $this->getConfig('uploads.response.enable_etag', true);
-        $cacheControl ??= $this->getCacheControl();
-
-        $diskCfg = (array) $this->getConfig("storage.disks.{$disk}", []);
-
-        // For local files, use BinaryFileResponse with Range support
-        if (($diskCfg['driver'] ?? '') === 'local' && isset($diskCfg['root'])) {
-            $fullPath = rtrim((string) $diskCfg['root'], '/') . '/' . ltrim($path, '/');
-            if (is_file($fullPath)) {
-                $response = new BinaryFileResponse($fullPath);
-                $response->headers->set('Content-Type', $mime);
-                $response->headers->set('Cache-Control', $cacheControl);
-                $this->applyBlobSecurityHeaders($response, $mime, basename($path));
-
-                if ($etagEnabled) {
-                    $etag = '"' . md5($fullPath . filemtime($fullPath)) . '"';
-                    $response->headers->set('ETag', $etag);
-
-                    $ifNoneMatch = $request->headers->get('If-None-Match');
-                    if ($ifNoneMatch !== null && $ifNoneMatch === $etag) {
-                        return new \Symfony\Component\HttpFoundation\Response('', 304, [
-                            'ETag' => $etag,
-                            'Cache-Control' => $cacheControl,
-                            'X-Content-Type-Options' => 'nosniff',
-                        ]);
-                    }
-                }
-
-                if ($rangeEnabled) {
-                    $response->headers->set('Accept-Ranges', 'bytes');
-                    // BinaryFileResponse handles Range requests automatically
-                    $response->prepare($request);
-                }
-
-                return $response;
-            }
-        }
-
-        // For non-local storage, use streaming with manual Range support
-        try {
-            $stream = $this->storage->disk($disk)->readStream($path);
-        } catch (\Throwable) {
-            return Response::notFound('Blob file not found');
-        }
-        if (!is_resource($stream)) {
-            return Response::notFound('Blob file not found');
-        }
-
-        // Get file size if not provided
-        if ($fileSize === null) {
-            $stat = fstat($stream);
-            $fileSize = $stat !== false ? ($stat['size'] ?? 0) : 0;
-        }
-
-        $headers = [
-            'Content-Type' => $mime,
-            'Cache-Control' => $cacheControl,
-            'X-Content-Type-Options' => 'nosniff',
-            'Content-Disposition' => $this->contentDispositionFor($mime, basename($path)),
-        ];
-
-        if ($etagEnabled && $fileSize > 0) {
-            $etag = '"' . md5($path . $fileSize) . '"';
-            $headers['ETag'] = $etag;
-
-            $ifNoneMatch = $request->headers->get('If-None-Match');
-            if ($ifNoneMatch !== null && $ifNoneMatch === $etag) {
-                fclose($stream);
-                return new \Symfony\Component\HttpFoundation\Response('', 304, [
-                    'ETag' => $etag,
-                    'Cache-Control' => $cacheControl,
-                    'X-Content-Type-Options' => 'nosniff',
-                ]);
-            }
-        }
-
-        // Handle Range requests for streaming
-        if ($rangeEnabled && $fileSize > 0) {
-            $headers['Accept-Ranges'] = 'bytes';
-            $rangeHeader = $request->headers->get('Range');
-
-            if ($rangeHeader !== null && preg_match('/bytes=(\d+)-(\d*)/', $rangeHeader, $matches) === 1) {
-                $start = (int) $matches[1];
-                $end = $matches[2] !== '' ? (int) $matches[2] : $fileSize - 1;
-
-                if ($start >= $fileSize || $end >= $fileSize || $start > $end) {
-                    fclose($stream);
-                    return new \Symfony\Component\HttpFoundation\Response(
-                        'Range Not Satisfiable',
-                        416,
-                        ['Content-Range' => "bytes */{$fileSize}"]
-                    );
-                }
-
-                $length = $end - $start + 1;
-                if (!$this->advanceStream($stream, $start)) {
-                    fclose($stream);
-                    return Response::error('Failed to read blob', Response::HTTP_INTERNAL_SERVER_ERROR);
-                }
-
-                $response = new StreamedResponse(function () use ($stream, $length) {
-                    $remaining = $length;
-                    while ($remaining > 0 && !feof($stream)) {
-                        $chunk = fread($stream, min(8192, $remaining));
-                        if ($chunk === false) {
-                            break;
-                        }
-                        echo $chunk;
-                        $remaining -= strlen($chunk);
-                    }
-                    fclose($stream);
-                }, 206);
-
-                $response->headers->add($headers);
-                $response->headers->set('Content-Length', (string) $length);
-                $response->headers->set('Content-Range', "bytes {$start}-{$end}/{$fileSize}");
-
-                return $response;
-            }
-        }
-
-        // Full file response
-        $response = new StreamedResponse(function () use ($stream) {
-            fpassthru($stream);
-            fclose($stream);
-        });
-        $response->headers->add($headers);
-        if ($fileSize > 0) {
-            $response->headers->set('Content-Length', (string) $fileSize);
-        }
-
-        return $response;
-    }
-
-    /**
-     * Move a read stream forward to $offset.
-     *
-     * Remote disks (S3, R2) hand back streams that cannot seek, so those read
-     * forward and discard instead.
-     *
-     * @param resource $stream
-     */
-    private function advanceStream($stream, int $offset): bool
-    {
-        if (stream_get_meta_data($stream)['seekable']) {
-            return fseek($stream, $offset) === 0;
-        }
-
-        $remaining = $offset;
-        while ($remaining > 0) {
-            $chunk = fread($stream, min(8192, $remaining));
-            if ($chunk === false || $chunk === '') {
-                return false;
-            }
-            $remaining -= strlen($chunk);
-        }
-
-        return true;
-    }
-
-    private function binaryResponse(
-        string $data,
-        string $mime,
-        string $cacheControl,
-        ?string $etag = null
-    ): \Symfony\Component\HttpFoundation\Response {
-        $headers = [
-            'Content-Type' => $mime,
-            'Cache-Control' => $cacheControl,
-            'Content-Length' => (string) strlen($data),
-            'X-Content-Type-Options' => 'nosniff',
-            'Content-Disposition' => $this->contentDispositionFor($mime, 'variant'),
-        ];
-
-        if ($etag !== null) {
-            $headers['ETag'] = $etag;
-        }
-
-        return new \Symfony\Component\HttpFoundation\Response($data, 200, $headers);
-    }
-
-    private function applyBlobSecurityHeaders(
-        \Symfony\Component\HttpFoundation\Response $response,
-        string $mime,
-        string $filename
-    ): void {
-        $response->headers->set('X-Content-Type-Options', 'nosniff');
-        $response->headers->set('Content-Disposition', $this->contentDispositionFor($mime, $filename));
-    }
-
-    private function contentDispositionFor(string $mime, string $filename): string
-    {
-        $disposition = $this->isSafeInlineMime($mime)
-            ? ResponseHeaderBag::DISPOSITION_INLINE
-            : ResponseHeaderBag::DISPOSITION_ATTACHMENT;
-
-        $safeFilename = $filename !== '' ? $filename : 'download';
-
-        return (new ResponseHeaderBag())->makeDisposition($disposition, $safeFilename);
-    }
-
-    private function isSafeInlineMime(string $mime): bool
-    {
-        $normalized = strtolower(trim(explode(';', $mime, 2)[0]));
-
-        return in_array($normalized, ['image/jpeg', 'image/png', 'image/gif', 'image/webp'], true);
-    }
-
-    /**
-     * The Cache-Control a blob's answer may carry, or null for the configured one. Only an answer
-     * an anonymous, unsigned visitor would also get may sit in a shared cache (a CDN or proxy):
-     * anything served because the request is signed in or signed is `private`, and the browser
-     * revalidates it, so a lost permission applies on the next view. A public answer at the
-     * blob's current version (`?v=`, see BlobVersion) is immutable: that URL never changes bytes.
-     *
-     * @param array<string, mixed> $blob
-     */
-    private function cacheControlFor(Request $request, array $blob, bool $shareable): ?string
-    {
-        if (!$shareable) {
-            $private = $this->getConfig('uploads.response.private_cache_control');
-            return is_string($private) && $private !== '' ? $private : 'private, no-cache';
-        }
-
-        $version = $request->query->get('v');
-        if (is_string($version) && $version !== '' && hash_equals(BlobVersion::of($blob), $version)) {
-            $immutable = $this->getConfig('uploads.response.immutable_cache_control');
-            return is_string($immutable) && $immutable !== '' ? $immutable : 'public, max-age=31536000, immutable';
-        }
-
-        return null;
-    }
-
-    /**
-     * Whether a blob's answer is one an anonymous, unsigned visitor would also get.
-     *
-     * @param array<string, mixed> $blob
-     */
-    private function isShareable(array $blob, bool $signatureValid, bool $allowed): bool
-    {
-        $anonymous = $this->authenticatedUserUuid() === null && !$signatureValid;
-
-        return (string) ($blob['visibility'] ?? 'private') === 'public'
-            && !$this->requiresAuthFor('retrieve')
-            && ($anonymous ? $allowed : $this->accessPolicy->authorizeAccess(
-                $blob,
-                new BlobAccessContext(BlobAction::VIEW, null, false),
-            ));
-    }
-
-    /**
-     * Get Cache-Control header value from config or default.
-     */
-    private function getCacheControl(?int $maxAge = null): string
-    {
-        $configured = $this->getConfig('uploads.response.cache_control');
-        if (is_string($configured) && $configured !== '') {
-            return $configured;
-        }
-
-        $maxAge = $maxAge ?? 86400;
-        return 'public, max-age=' . $maxAge;
-    }
-
-    /**
-     * @param array<string, mixed> $resize
-     */
-    private function buildCacheKey(string $uuid, array $resize, string $version): string
-    {
-        return 'blob_variant:' . sha1($uuid . '|' . $version . '|' . json_encode($resize));
     }
 
     /**
@@ -1013,33 +634,6 @@ class UploadController extends BaseController
         return config($this->getContext(), $key, $default);
     }
 
-    private function requiresAuthFor(string $action): bool
-    {
-        $access = $this->getConfig('uploads.access', 'private');
-        $access = is_string($access) ? strtolower($access) : $access;
-
-        // Private mode: auth required for everything
-        if ($access === 'private' || $access === true || $access === 1 || $access === 'true') {
-            return true;
-        }
-
-        // Upload-only mode: auth required for upload and delete, not retrieval
-        if ($access === 'upload_only') {
-            return in_array($action, ['upload', 'delete'], true);
-        }
-
-        // Public mode: no auth required
-        return false;
-    }
-
-    private function authenticatedUserUuid(): ?string
-    {
-        $user = Utils::getUser();
-        $uuid = is_array($user) ? ($user['uuid'] ?? null) : null;
-
-        return is_string($uuid) && $uuid !== '' ? $uuid : null;
-    }
-
     private function compensateOwnerlessBlob(FileUploader $uploader, string $blobUuid, string $path): void
     {
         if ($path !== '' && !$uploader->getStorage()->delete($path)) {
@@ -1063,60 +657,6 @@ class UploadController extends BaseController
             'blob_uuid' => $blobUuid,
             'quarantined' => $quarantined,
         ]);
-    }
-
-    /**
-     * Check blob access based on visibility, auth, and signed URL.
-     *
-     * @param array<string, mixed> $blob
-     * @return Response|null Null if access allowed, Response if denied
-     */
-    private function checkBlobAccess(Request $request, array $blob, bool $signatureValid): ?Response
-    {
-        $visibility = (string) ($blob['visibility'] ?? 'private');
-        // Public blobs are accessible only when retrieval is not globally auth-gated.
-        if ($visibility === 'public' && !$this->requiresAuthFor('retrieve')) {
-            return null;
-        }
-
-        // Check if user is authenticated
-        if (Utils::getUser() !== null) {
-            return null;
-        }
-
-        // Check for valid signed URL
-        if ($signatureValid) {
-            return null;
-        }
-
-        // For private visibility or private global access, auth is required
-        if ($visibility === 'private' || $this->requiresAuthFor('retrieve')) {
-            return Response::unauthorized('Authentication required');
-        }
-
-        return null;
-    }
-
-    /**
-     * Check if the request has a valid signed URL signature.
-     */
-    private function hasValidSignature(Request $request): bool
-    {
-        if (!(bool) $this->getConfig('uploads.signed_urls.enabled', true)) {
-            return false;
-        }
-
-        $expires = $request->query->get('expires');
-        $signature = $request->query->get('signature');
-
-        if ($expires === null || $signature === null) {
-            return false;
-        }
-
-        $path = $request->getPathInfo();
-        $params = $request->query->all();
-
-        return SignedUrl::make($this->getContext())->validateParams($path, $params);
     }
 
     private function buildPathPrefix(?string $override): string

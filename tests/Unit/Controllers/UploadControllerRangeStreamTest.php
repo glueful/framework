@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Glueful\Tests\Unit\Controllers;
 
-use Glueful\Controllers\UploadController;
+use Glueful\Uploader\BlobResponder;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 /**
- * UploadController::advanceStream() positions a stream at the start of a Range.
+ * BlobResponder::advanceStream() (behind UploadController::show()) positions a stream at the start of a Range.
  * Remote disks return streams that cannot seek, which a pipe stands in for here.
  */
 final class UploadControllerRangeStreamTest extends TestCase
@@ -54,7 +54,7 @@ final class UploadControllerRangeStreamTest extends TestCase
     /** @param resource $stream */
     private function advance($stream, int $offset): bool
     {
-        $class = new ReflectionClass(UploadController::class);
+        $class = new ReflectionClass(BlobResponder::class);
 
         return $class->getMethod('advanceStream')->invoke(
             $class->newInstanceWithoutConstructor(),
