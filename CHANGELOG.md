@@ -8,6 +8,28 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.103.0] - 2026-12-05 — Arneb
+
+Request context and response wrapping that hold up in long-running workers; shared cache tag mappings stay consistent.
+
+### Upgrade Notes
+
+- If you call `JsonResource::wrap()` or `withoutWrapping()` while handling a request, switch to the new per-response `withWrapper()` / `withoutWrapper()`: the static calls change every later response in a worker.
+- `RequestContext` now reflects the request passed to `Application::handle()`. Code that changed `$_SERVER` mid-request and expected `RequestContext` to pick it up on the next reset should read the request instead.
+
+### Added
+
+- **`JsonResource::withWrapper(?string)` and `withoutWrapper()`** set the wrapper key for one response. The static `wrap()` and `withoutWrapping()` change it for every resource in the process (also when called on a subclass that does not redeclare `$wrap`), so they belong at boot: called while handling a request, they also changed every later response a long-running worker sent. Their docblocks now say so.
+- **`ServerRequestFactory::fromSymfony()`** builds a PSR-7 request from a Symfony request, parsing a JSON body as `fromGlobals()` does.
+
+### Fixed
+
+- **`RequestContext` described the globals, not the request being handled.** It was rebuilt each request from `$_SERVER`, `$_COOKIE` and the request body, which a worker server that hands the application a request object without filling the globals leaves empty or stale, so bearer-token lookups through `RequestContext` (`TokenManager`, `RequestUserContext`) found nothing. `Application::handle()` now binds the PSR-7 request (`ServerRequestInterface`) built from the request it handles, and `RequestContext` is reset from it at the start of each request. Under PHP-FPM and FrankenPHP the globals already matched.
+- A JSON body that decodes to a scalar no longer makes `ServerRequestFactory::fromGlobals()` throw; only an object or array becomes the parsed body.
+
+- **Cache tag mappings could lose tags and miss keys across processes.** `CacheTaggingService` keeps its tag-to-key mappings in the shared cache and writes them back whole, but read them only once per process (and `tagCache()` not at all). A long-running worker kept a stale copy, so `invalidateByTag()` missed keys other processes had tagged, and its next write erased the tags they recorded. The mappings are now read from the cache at the start of every operation.
+- **`PermissionManager`'s debug log grew without limit.** With debug mode on, every permission check appended to a process-wide log; it now keeps the most recent 1000 entries.
+
 ## [1.102.1] - 2026-12-05 — Arkab
 
 More request isolation for long-running workers.
