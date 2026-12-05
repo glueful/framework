@@ -150,7 +150,7 @@ class AuthMiddleware implements RouteMiddleware
                 $request->attributes->set('auth_provider', $user['auth_provider'] ?? 'unknown');
 
                 // Auto-enrich request with auth attributes
-                $this->autoEnrichRequest($request);
+                $this->autoEnrichRequest($request, $user);
 
                 // Guarantee auth.user is populated. The enricher only sets it when the identity lives in
                 // the session context; for provider-based auth (API key, etc.) it can be absent, which
@@ -650,11 +650,24 @@ class AuthMiddleware implements RouteMiddleware
      * enrichRequest method to add authentication data as request attributes.
      * Fails gracefully if the service is not available.
      */
-    private function autoEnrichRequest(Request $request): void
+    /**
+     * @param array<string, mixed> $user The user this request authenticated as
+     */
+    private function autoEnrichRequest(Request $request, array $user): void
     {
         if ($this->container === null) {
             return;
         }
+
+        // The enricher reads a process-shared user context. In a long-running worker that
+        // context can still hold an earlier request's user; keep its attributes only when they
+        // describe the user this request authenticated as, otherwise put back what was there.
+        $keys = ['auth.user', 'auth.user.uuid', 'auth.roles', 'jwt.claims', 'tenant.id'];
+        $before = [];
+        foreach ($keys as $key) {
+            $before[$key] = $request->attributes->has($key) ? [$request->attributes->get($key)] : null;
+        }
+        $authenticatedUuid = $user['uuid'] ?? $user['id'] ?? null;
 
         try {
             // Use the ::class constant (no leading backslash) so the id matches the container's
@@ -676,6 +689,23 @@ class AuthMiddleware implements RouteMiddleware
                     'error' => $e->getMessage(),
                     'path' => SensitiveParamRedactor::sanitizePath($request->getPathInfo())
                 ]);
+            }
+        }
+
+        $enriched = $request->attributes->get('auth.user');
+        if (
+            $enriched instanceof UserIdentity
+            && (!is_string($authenticatedUuid) || $enriched->uuid() !== $authenticatedUuid)
+        ) {
+            FrameworkLogger::for($this->context)->warning(
+                'Auth enrichment described a different user than the request authenticated; discarded'
+            );
+            foreach ($before as $key => $value) {
+                if ($value === null) {
+                    $request->attributes->remove($key);
+                } else {
+                    $request->attributes->set($key, $value[0]);
+                }
             }
         }
     }

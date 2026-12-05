@@ -57,8 +57,11 @@ class RequestUserContext
      *   permissions_loaded_at?: int
      * }
      */
-    /** @var array<string, self> Request-scoped instances */
+    /** @var array<string, self> Contexts requested under an explicit request id */
     private static array $instances = [];
+
+    /** The current request's context; reset in place between requests */
+    private static ?self $current = null;
 
     /** @var string|null Cached authentication token */
     private ?string $token = null;
@@ -93,12 +96,18 @@ class RequestUserContext
     private function __construct(string $requestId)
     {
         $this->requestId = $requestId;
-        $this->requestMetadata = [
-        'ip_address' => $_SERVER['REMOTE_ADDR'] ?? 'unknown',
-        'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? 'unknown',
-        'request_uri' => $_SERVER['REQUEST_URI'] ?? 'unknown',
-        'request_method' => $_SERVER['REQUEST_METHOD'] ?? 'GET',
-        'timestamp' => time()
+        $this->requestMetadata = self::captureRequestMetadata();
+    }
+
+    /** @return array<string, mixed> */
+    private static function captureRequestMetadata(): array
+    {
+        return [
+            'ip_address' => $_SERVER['REMOTE_ADDR'] ?? 'unknown',
+            'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? 'unknown',
+            'request_uri' => $_SERVER['REQUEST_URI'] ?? 'unknown',
+            'request_method' => $_SERVER['REQUEST_METHOD'] ?? 'GET',
+            'timestamp' => time(),
         ];
     }
 
@@ -110,13 +119,43 @@ class RequestUserContext
      */
     public static function getInstance(?string $requestId = null): self
     {
-        $requestId = $requestId ?? self::generateRequestId();
+        if ($requestId === null) {
+            // One current context per process, refreshed in place by resetRequestState() so
+            // every holder (the container, middleware, controllers) sees the new request.
+            return self::$current ??= new self(self::generateRequestId());
+        }
 
         if (!isset(self::$instances[$requestId])) {
             self::$instances[$requestId] = new self($requestId);
         }
 
         return self::$instances[$requestId];
+    }
+
+    /**
+     * Forget the previous request's user, token, session and permission caches.
+     *
+     * Called at the start and end of every request. In a long-running worker the same
+     * process serves many requests, and this context is shared, so without the reset the
+     * first authenticated user stayed attached to every later request.
+     */
+    public static function resetRequestState(): void
+    {
+        self::$current?->reset(self::generateRequestId());
+        self::$instances = [];
+    }
+
+    private function reset(string $requestId): void
+    {
+        $this->requestId = $requestId;
+        $this->requestMetadata = self::captureRequestMetadata();
+        $this->token = null;
+        $this->sessionData = null;
+        $this->user = null;
+        $this->permissionCache = [];
+        $this->userCapabilities = [];
+        $this->authAttempted = false;
+        $this->isAuthenticated = false;
     }
 
     /**
@@ -645,12 +684,9 @@ class RequestUserContext
      */
     private static function generateRequestId(): string
     {
-        static $requestId = null;
+        $header = $_SERVER['HTTP_X_REQUEST_ID'] ?? null;
 
-        if ($requestId === null) {
-            $requestId = $_SERVER['HTTP_X_REQUEST_ID'] ?? uniqid('req_', true);
-        }
-        return $requestId;
+        return is_string($header) && $header !== '' ? $header : uniqid('req_', true);
     }
 
     /**
@@ -750,7 +786,7 @@ class RequestUserContext
      */
     public static function cleanup(): void
     {
-        self::$instances = [];
+        self::resetRequestState();
     }
 
 /** Inject the Gate (recommended via container) */

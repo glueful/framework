@@ -12,7 +12,7 @@ use Glueful\Bootstrap\RequestLifecycle;
 use Psr\Container\ContainerInterface;
 use Glueful\Container\Support\LazyInitializer;
 use Glueful\Container\Bootstrap\ContainerFactory;
-use Glueful\Container\Container as GluefulContainer;
+use Glueful\Container\RebindableContainer;
 use Glueful\Container\Definition\FactoryDefinition;
 use Glueful\Container\Definition\ValueDefinition;
 use Glueful\Routing\RouteManifest;
@@ -20,6 +20,9 @@ use Glueful\Cache\CacheTaggingService;
 use Glueful\Cache\CacheInvalidationService;
 use Glueful\Database\ConnectionValidator;
 use Glueful\Database\DevelopmentQueryMonitor;
+use Glueful\Http\RequestId;
+use Glueful\Http\RequestUserContext;
+use Glueful\Support\FieldSelection\Performance\FieldSelectionMetrics;
 use Glueful\Exceptions\ExceptionHandler;
 use Glueful\Events\QueueContextHolder;
 use Glueful\Helpers\Utils;
@@ -263,7 +266,9 @@ class Framework
 
     private function registerContextServices(ApplicationContext $context): void
     {
-        if (!($this->container instanceof GluefulContainer)) {
+        // RebindableContainer, not the dev Container class: production builds a compiled
+        // container, and without this the per-request resets never ran in long-running workers.
+        if (!($this->container instanceof RebindableContainer)) {
             return;
         }
 
@@ -278,7 +283,7 @@ class Framework
 
     private function registerRequestLifecycleHooks(ApplicationContext $context): void
     {
-        if (!($this->container instanceof GluefulContainer)) {
+        if (!($this->container instanceof RebindableContainer)) {
             return;
         }
 
@@ -289,7 +294,13 @@ class Framework
         /** @var RequestLifecycle $lifecycle */
         $lifecycle = $this->container->get(RequestLifecycle::class);
 
-        $lifecycle->onEndRequest(function (ApplicationContext $ctx): void {
+        // Runs at the start and the end of every request: the end covers a normal terminate(),
+        // the start covers callers that handle() without terminate() (tests, embedded use).
+        $reset = function (ApplicationContext $ctx): void {
+            // Process-wide state a long-running worker would otherwise carry into the next request.
+            RequestUserContext::resetRequestState();
+            RequestId::reset();
+
             if (!$ctx->hasContainer()) {
                 return;
             }
@@ -323,7 +334,16 @@ class Framework
                     $rc->reset();
                 }
             }
+        };
+
+        $lifecycle->onBeginRequest(function (ApplicationContext $ctx) use ($reset): void {
+            // Dev diagnostics reset at the start only: their per-request summary is printed by a
+            // shutdown function, which runs after terminate().
+            DevelopmentQueryMonitor::reset();
+            FieldSelectionMetrics::resetShared();
+            $reset($ctx);
         });
+        $lifecycle->onEndRequest($reset);
     }
 
     /**

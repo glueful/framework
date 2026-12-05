@@ -132,6 +132,33 @@ abstract class BaseController implements \Glueful\Contracts\ContextAwareInterfac
     }
 
     /**
+     * Point the controller at the request being dispatched.
+     *
+     * Controllers are shared container services, so the request, user and token captured in
+     * the constructor belong to the first request the process served. The router calls this
+     * before every action so a long-running worker never serves a request with an earlier
+     * request's user.
+     *
+     * @internal Called by the router.
+     */
+    public function useRequest(Request $request): void
+    {
+        $this->request = $request;
+        $this->userContext = RequestUserContext::getInstance()->initialize();
+        $this->currentUser = $this->userContext->getUser();
+        $this->currentToken = $this->userContext->getToken();
+
+        // The user context reads the token from process-wide request state, which some worker
+        // runtimes don't refresh per request. On an authenticated route the auth middleware has
+        // verified the user from this request itself; that identity wins on any disagreement.
+        $authUser = $request->attributes->get('auth.user');
+        if ($authUser instanceof UserIdentity && $this->currentUser?->uuid() !== $authUser->uuid()) {
+            $this->currentUser = $authUser;
+            $this->currentToken = null;
+        }
+    }
+
+    /**
      * Helper methods for common response patterns
      */
 
