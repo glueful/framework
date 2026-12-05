@@ -8,6 +8,23 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.104.0] - 2026-12-05 — Ascella
+
+Repeated boots in one process: routes load again, and harnesses can start from clean static registries.
+
+### Upgrade Notes
+
+- A test case that overrides `createApplication()` to boot a fresh app per test should call `Framework::resetStatics()` before booting, so extension query hooks do not stack across tests. A harness that keeps reusing one app must not call it.
+- Calls to `RouteManifest::reset()` or `ServiceProvider::resetLoadedRoutes()` before a boot can be removed.
+
+### Added
+
+- **`Framework::resetStatics()`** clears the process-wide state a boot fills: the route-file latches, `Connection` table and insert hooks, `QueryExecutor` interceptors and execution wrappers, recorded provider failures, and per-request statics. Extensions register those hooks in static registries bound to their boot's services, so a process that boots one app after another (a test harness booting one app per test) otherwise stacks another set on every boot. Do not call it while an earlier app is still in use: that app would lose its extensions' hooks. `Glueful\Testing\TestCase::createApplication()` now calls it; a test case that overrides `createApplication()` and boots a fresh app should call it too.
+
+### Fixed
+
+- **A second boot in one process got a router with no routes.** The route manifest and each extension's routes file were loaded once per process, so a later boot (a test suite booting per test, an app rebooting with other config) skipped them, unless routes came from the route cache. A repeat boot now loads them again. Test code that called `RouteManifest::reset()` or `ServiceProvider::resetLoadedRoutes()` before booting no longer needs to.
+
 ## [1.103.0] - 2026-12-05 — Arneb
 
 Request context and response wrapping that hold up in long-running workers; shared cache tag mappings stay consistent.
