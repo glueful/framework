@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.105.4] - 2026-12-05 — Aspidiske
+
+Pooled database connections honour the configured SSL mode.
+
 ### Security
 
 - **Pooled connections honour the database SSL mode.** With pooling on (the default), `ConnectionPoolManager` built its DSN and PDO options from its own copy of the code, which never received the pgsql `sslmode` and `connect_timeout` or the connect-timeout option. A production `sslmode=require` (the default when `APP_ENV=production`) was dropped for every pooled connection, leaving libpq's `prefer`, which falls back to an unencrypted connection. Pooled and direct connections now open handles the same way.
@@ -15,6 +19,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 ### Changed
 
 - **`Connection` opens handles through `Glueful\Database\PdoConnector`** (`@internal`): the DSN, PDO options and pgsql `search_path`, shared with `ConnectionPoolManager`, whose duplicate `buildDSN()`/`buildPDOOptions()` are removed. A pooled SQLite connection with no configured path now resolves `DB_SQLITE_DATABASE` like a direct one, instead of opening `:memory:`.
+
+### Upgrade Notes
+
+- No configuration or schema changes. With pooling on, pgsql connections now use the configured `sslmode` (`require` by default in production): a server without TLS that pooled connections silently reached in plaintext now refuses them, as direct connections already did. Set `DB_PGSQL_SSL_MODE` explicitly if that server is intentionally unencrypted.
 
 ## [1.105.3] - 2026-12-05 — Aspidiske
 
