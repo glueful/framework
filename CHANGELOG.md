@@ -8,6 +8,19 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.104.1] - 2026-12-05 — Ascella
+
+FormRequest custom messages reach the client.
+
+### Fixed
+
+- **A `FormRequest`'s `messages()` never reached the client.** The exception handler rendered the raw validation errors, not the ones with custom messages applied. It now renders the formatted errors.
+- **Custom messages are matched to the rule that failed.** `messages()` keys like `email.required` were matched by searching the default message text for the rule name, so `email.email` could replace a "The email field is required." error. The validator now records which rule produced each error and the rule parser each rule's name (internal methods), and `FormRequest` applies `field.rule`, then `field`, exactly. `FormRequest::failedValidation()` now receives the errors with the messages already applied.
+
+### Removed
+
+- **`FormRequest::attributes()`.** It was meant to rename fields in error messages, but nothing ever read it, so overriding it had no effect. Word errors with `messages()` instead. A subclass that still defines `attributes()` keeps working; the method is simply no longer part of `FormRequest`.
+
 ## [1.104.0] - 2026-12-05 — Ascella
 
 Repeated boots in one process: routes load again, and harnesses can start from clean static registries.
