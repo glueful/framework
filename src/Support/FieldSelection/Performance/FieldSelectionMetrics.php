@@ -392,6 +392,12 @@ final class FieldSelectionMetrics
     /**
      * Reset all metrics
      */
+    /** Reset the shared instance between requests, without creating one. */
+    public static function resetShared(): void
+    {
+        self::$instance?->reset();
+    }
+
     public function reset(): void
     {
         $this->metrics = [];

@@ -9,6 +9,8 @@
 
 declare(strict_types=1);
 
+use Glueful\Http\RequestId;
+
 if (!function_exists('env')) {
     /**
      * Get environment variable value
@@ -600,13 +602,7 @@ if (!function_exists('request_id')) {
      */
     function request_id(): string
     {
-        static $requestId = null;
-
-        if ($requestId === null) {
-            $requestId = uniqid('req_', true);
-        }
-
-        return $requestId;
+        return RequestId::current();
     }
 }
 

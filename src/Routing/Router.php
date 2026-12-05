@@ -14,6 +14,7 @@ use Glueful\Http\Response as ApiResponse;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Logging\FrameworkLogger;
 use Glueful\Support\FieldSelection\FieldSelector;
+use Glueful\Controllers\BaseController;
 
 class Router
 {
@@ -693,7 +694,7 @@ class Router
             // Array controller [Class, 'method']
             if (is_array($handler)) {
                 [$class, $method] = $handler;
-                $instance = $this->container->get($class);
+                $instance = $this->controllerFor($class, $request);
                 return $reflection->invokeArgs($instance, $args);
             }
 
@@ -705,13 +706,13 @@ class Router
             // String callable "Class::method"
             if (is_string($handler) && str_contains($handler, '::')) {
                 [$class, $method] = explode('::', $handler, 2);
-                $instance = $this->container->get($class);
+                $instance = $this->controllerFor($class, $request);
                 return $reflection->invokeArgs($instance, $args);
             }
 
             // Invokable class
             if (is_string($handler) && class_exists($handler)) {
-                $instance = $this->container->get($handler);
+                $instance = $this->controllerFor($handler, $request);
                 return $reflection->invokeArgs($instance, $args);
             }
 
@@ -1617,5 +1618,23 @@ class Router
             (int) ($cfg['maxFields'] ?? 200),
             (int) ($cfg['maxItems'] ?? 1000),
         );
+    }
+
+    /**
+     * Resolve a controller and point it at the request being dispatched. Controllers are
+     * shared services, so a BaseController would otherwise keep the first request's
+     * request object and user in a long-running worker.
+     */
+    private function controllerFor(string $class, Request $request): object
+    {
+        $instance = $this->container->get($class);
+        if (!is_object($instance)) {
+            throw new \RuntimeException("Controller {$class} did not resolve to an object");
+        }
+        if ($instance instanceof BaseController) {
+            $instance->useRequest($request);
+        }
+
+        return $instance;
     }
 }

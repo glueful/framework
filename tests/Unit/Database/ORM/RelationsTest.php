@@ -28,36 +28,6 @@ class RelationsTest extends TestCase
 {
     // ==================== Relation Type Tests (Skipped without DB) ====================
 
-    public function testHasOneReturnsHasOneRelation(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testHasManyReturnsHasManyRelation(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testBelongsToReturnsBelongsToRelation(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testBelongsToManyReturnsBelongsToManyRelation(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testHasOneThroughReturnsHasOneThroughRelation(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testHasManyThroughReturnsHasManyThroughRelation(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
     // ==================== Relation Loading Tests ====================
 
     public function testGetRelationReturnsNullForUnloadedRelation(): void
@@ -233,51 +203,11 @@ class RelationsTest extends TestCase
 
     // ==================== Joining Table Name Tests ====================
 
-    public function testJoiningTableNameIsGeneratedAlphabetically(): void
-    {
-        $this->markTestSkipped('Requires database connection for newRelatedInstance');
-    }
-
     // ==================== BelongsToMany Specific Tests ====================
-
-    public function testBelongsToManyWithPivotAddsColumns(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testBelongsToManyWithTimestamps(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testBelongsToManyWithCustomTimestampColumns(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
 
     // ==================== Relation Key Accessor Tests ====================
 
-    public function testHasOneThroughAccessors(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testHasManyThroughAccessors(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
-    public function testBelongsToManyAccessors(): void
-    {
-        $this->markTestSkipped('Requires database connection for relation instantiation');
-    }
-
     // ==================== Collection Load Tests ====================
-
-    public function testCollectionLoadMissingFiltersAlreadyLoadedRelations(): void
-    {
-        $this->markTestSkipped('Requires database connection for lazy eager loading');
-    }
 
     public function testCollectionLoadMissingReturnsEarlyForEmptyCollection(): void
     {

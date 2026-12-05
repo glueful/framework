@@ -78,32 +78,7 @@ class SoftDeletesTest extends TestCase
         $this->assertContains('OnlyTrashed', $value);
     }
 
-    public function testBootSoftDeletesAddsGlobalScope(): void
-    {
-        $this->markTestSkipped('Requires database connection for model booting');
-    }
-
     // ==================== Scope Method Tests (require DB) ====================
-
-    public function testWithTrashedMacro(): void
-    {
-        $this->markTestSkipped('Requires database connection for macro testing');
-    }
-
-    public function testWithoutTrashedMacro(): void
-    {
-        $this->markTestSkipped('Requires database connection for macro testing');
-    }
-
-    public function testOnlyTrashedMacro(): void
-    {
-        $this->markTestSkipped('Requires database connection for macro testing');
-    }
-
-    public function testRestoreMacro(): void
-    {
-        $this->markTestSkipped('Requires database connection for macro testing');
-    }
 
     // ==================== Model Events Tests ====================
 
@@ -130,18 +105,6 @@ class SoftDeletesTest extends TestCase
         SoftDeletesTestModel::restored($callback);
 
         $this->assertFalse($called);
-    }
-
-    public function testRegisteringTrashedEventCallback(): void
-    {
-        $called = false;
-        $callback = function () use (&$called) {
-            $called = true;
-        };
-
-        // Note: The trait defines a static trashed() method that conflicts
-        // with the instance method. This test verifies event registration works.
-        $this->markTestSkipped('Event callback registration requires model events infrastructure');
     }
 }
 
