@@ -23,6 +23,12 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.105.4 — Aspidiske (Released 2026-12-05)
+- **Security: pooled connections honour `sslmode`** — the pool manager's own DSN/options code never got the pgsql
+  `sslmode`/`connect_timeout` or the connect timeout, so production `sslmode=require` was dropped under pooling.
+- **`PdoConnector`** (`@internal`) now opens handles for both `Connection` and `ConnectionPoolManager`.
+- Notes: patch; no configuration or schema changes.
+
 ### 1.105.3 — Aspidiske (Released 2026-12-05)
 - **`UploadController` split** — blob serving (Range, ETag, variants, cache/security headers) moves to the
   `@internal` `BlobResponder`, access decisions to `BlobAccessGate`; constructor and public statics unchanged.

@@ -85,9 +85,11 @@ class ConnectionPoolManager
             // Get database configuration for DSN building
             $dbConfig = $this->getConfig("database.{$engine}", []);
 
-            // Build DSN and options
-            $dsn = $this->buildDSN($engine, $dbConfig);
-            $options = $this->buildPDOOptions($engine, $dbConfig);
+            // Build DSN and options the way a direct Connection does (pgsql sslmode and
+            // connect_timeout, MySQL SSL and timeout), so pooling never weakens them.
+            $connector = new PdoConnector($this->context);
+            $dsn = $connector->dsn($engine, is_array($dbConfig) ? $dbConfig : []);
+            $options = $connector->options($engine, is_array($dbConfig) ? $dbConfig : []);
             $driver = $this->resolveDriver($engine);
 
             // Extract credentials for non-SQLite engines
@@ -205,81 +207,6 @@ class ConnectionPoolManager
         }
 
         return config($this->context, $key, $default);
-    }
-
-    /**
-     * Build database-specific DSN
-     *
-     * @param  string $engine Database engine
-     * @param  array<string, mixed> $config Database configuration
-     * @return string DSN string
-     * @throws \Exception For unsupported engines
-     */
-    private function buildDSN(string $engine, array $config): string
-    {
-        return match ($engine) {
-            'mysql' => sprintf(
-                'mysql:host=%s;dbname=%s;port=%d;charset=%s',
-                $config['host'] ?? '127.0.0.1',
-                $config['db'] ?? '',
-                $config['port'] ?? 3306,
-                $config['charset'] ?? 'utf8mb4'
-            ),
-            'pgsql' => sprintf(
-                'pgsql:host=%s;port=%d;dbname=%s',
-                $config['host'] ?? '127.0.0.1',
-                $config['port'] ?? 5432,
-                $config['db'] ?? 'postgres'
-            ),
-            'sqlite' => $this->prepareSQLiteDSN($config['primary'] ?? ':memory:'),
-            default => throw new \Exception("Unsupported database engine: {$engine}"),
-        };
-    }
-
-    /**
-     * Build PDO options for engine
-     *
-     * @param  string $engine Database engine
-     * @param  array<string, mixed> $config Database configuration
-     * @return array<int, mixed> PDO options
-     */
-    private function buildPDOOptions(string $engine, array $config): array
-    {
-        $options = [
-            \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
-            \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
-            \PDO::ATTR_EMULATE_PREPARES => false,
-        ];
-
-        // Add engine-specific options
-        if ($engine === 'mysql' && ($config['strict'] ?? true) === true) {
-            $options[\PDO::MYSQL_ATTR_INIT_COMMAND] = "SET sql_mode='STRICT_ALL_TABLES'";
-        }
-        if ($engine === 'mysql' && is_array($config['ssl'] ?? null)) {
-            $options = MySQLDriver::sslOptions($config['ssl']) + $options;
-        }
-
-        // Add user/password for non-SQLite engines
-        if ($engine !== 'sqlite') {
-            // Note: username and password are passed separately to ConnectionPool
-            // and then to PDO constructor, not as options
-        }
-
-        return $options;
-    }
-
-    /**
-     * Prepare SQLite DSN
-     *
-     * @param  string $dbPath Database file path
-     * @return string SQLite DSN
-     */
-    private function prepareSQLiteDSN(string $dbPath): string
-    {
-        if ($dbPath !== ':memory:') {
-            @mkdir(dirname($dbPath), 0755, true);
-        }
-        return "sqlite:{$dbPath}";
     }
 
     /**
