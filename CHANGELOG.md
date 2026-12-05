@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Documentation
+
+- Removed references to code deleted or moved in 1.105.0–1.105.1. `SECURITY_NOTES.md` no longer lists the removed `LogManager::logApiRequest()`, and `RESPONSE_DTOS.md` no longer lists `ConfigController`. `openapi-hybrid-documentation.md` is now marked as shipped in 1.59.0 and points at the split `ParameterDocBuilder` / `ResponseDocBuilder` methods.
+
 ## [1.105.5] - 2026-12-05 — Aspidiske
 
 The client IP honours trusted proxies only.
