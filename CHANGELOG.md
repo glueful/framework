@@ -8,6 +8,14 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.105.5] - 2026-12-05 — Aspidiske
+
+The client IP honours trusted proxies only.
+
+### Security
+
+- **The client IP no longer trusts forwarding headers from any client.** `RequestContext::getClientIp()`, which supplies the `ip_address` stored on auth sessions and the IP in `AuthenticationFailedEvent`, took the first `X-Forwarded-For` or `X-Real-IP` entry from any caller. `Utils::getClientIp()` also read `CF-Connecting-IP`, `Client-IP` and similar headers, and `LockdownMiddleware` fell back to them when Symfony returned no address. A client could therefore set the address recorded in sessions, audit and security logs. All three now resolve the address the same way as `Request::getClientIp()`: forwarding headers count only when the connecting address is in `security.trusted_proxies`. Apps behind a load balancer must list it there, which the rate limiter and IP allowlists already required. `X-Real-IP` and the vendor headers are no longer read.
+
 ## [1.105.4] - 2026-12-05 — Aspidiske
 
 Pooled database connections honour the configured SSL mode.

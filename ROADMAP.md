@@ -23,6 +23,12 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.105.5 — Aspidiske (Released 2026-12-05)
+- **Security: client IP honours trusted proxies only** — `RequestContext::getClientIp()` (session `ip_address`,
+  auth-failure events), `Utils::getClientIp()` and `LockdownMiddleware`'s fallback trusted `X-Forwarded-For`/`X-Real-IP`
+  from any client; all now resolve like `Request::getClientIp()` against `security.trusted_proxies`.
+- Notes: patch; apps behind a load balancer must list it in `security.trusted_proxies`.
+
 ### 1.105.4 — Aspidiske (Released 2026-12-05)
 - **Security: pooled connections honour `sslmode`** — the pool manager's own DSN/options code never got the pgsql
   `sslmode`/`connect_timeout` or the connect timeout, so production `sslmode=require` was dropped under pooling.
