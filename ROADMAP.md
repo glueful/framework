@@ -23,6 +23,12 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.104.1 — Ascella (Released 2026-12-05)
+- **`FormRequest::messages()` reach the client** — the exception handler rendered raw errors; custom messages are
+  now applied by exact `field.rule`, then `field`, instead of searching the default message text.
+- **Removed `FormRequest::attributes()`**, which nothing ever read.
+- Notes: patch; no configuration or schema changes.
+
 ### 1.104.0 — Ascella (Released 2026-12-05)
 - **A repeat boot in one process loads route files again** — the route manifest and extension routes files were
   latched once per process, so a second boot's router had no routes (unless they came from the route cache).
