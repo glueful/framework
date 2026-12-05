@@ -23,6 +23,11 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.105.3 — Aspidiske (Released 2026-12-05)
+- **`UploadController` split** — blob serving (Range, ETag, variants, cache/security headers) moves to the
+  `@internal` `BlobResponder`, access decisions to `BlobAccessGate`; constructor and public statics unchanged.
+- Notes: patch; internal refactor, no configuration or schema changes.
+
 ### 1.105.2 — Aspidiske (Released 2026-12-05)
 - **Security: health checks stop disclosing configuration** — the public `/health` endpoints returned `_debug_env`/
   `_debug_config` (DB host/name, base path) when migrations were missing, and raw exception text on failure.
