@@ -76,6 +76,7 @@ class Connection implements DatabaseInterface
      * @var ConnectionPoolManager|null Pool manager instance
      */
     private static ?ConnectionPoolManager $poolManager = null;
+    private ?PdoConnector $connector = null;
 
     /**
      * @var int Monotonic sequence used to mint a unique soft-delete cache namespace
@@ -246,7 +247,7 @@ class Connection implements DatabaseInterface
         $user = $dbConfig['user'] ?? '';
         $schema = $dbConfig['schema'] ?? '';
 
-        return $this->engine . '|' . $this->buildDSN($this->engine, $dbConfig)
+        return $this->engine . '|' . $this->connector()->dsn($this->engine, $dbConfig)
             . '|' . (is_scalar($user) ? (string) $user : '')
             . '|' . (is_scalar($schema) ? (string) $schema : '');
     }
@@ -380,119 +381,14 @@ class Connection implements DatabaseInterface
      */
     private function createPDOConnection(string $engine): PDO
     {
-        // Get engine-specific configuration from already-loaded config
         $dbConfig = $this->config[$engine] ?? [];
 
-        // Set common PDO options
-        $options = [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ];
-
-        // Add engine-specific options
-        if ($engine === 'mysql' && ($dbConfig['strict'] ?? true) === true) {
-            $options[PDO::MYSQL_ATTR_INIT_COMMAND] = "SET sql_mode='STRICT_ALL_TABLES'";
-        }
-        if ($engine === 'mysql' && is_array($dbConfig['ssl'] ?? null)) {
-            $options = MySQLDriver::sslOptions($dbConfig['ssl']) + $options;
-        }
-
-        // Optional connect timeout. The installer's ConnectionTester sets a short one so an
-        // unreachable host fails fast instead of hanging on the OS default (~75s). MySQL honors
-        // PDO::ATTR_TIMEOUT for connect; PostgreSQL uses connect_timeout in the DSN (see buildDSN).
-        if (isset($dbConfig['timeout']) && (int) $dbConfig['timeout'] > 0) {
-            $options[PDO::ATTR_TIMEOUT] = (int) $dbConfig['timeout'];
-        }
-
-        $pdo = new PDO(
-            $this->buildDSN($engine, $dbConfig),
-            $dbConfig['user'] ?? null,
-            $dbConfig['pass'] ?? null,
-            $options
-        );
-
-        // Set PostgreSQL search_path after connection
-        if ($engine === 'pgsql' && isset($dbConfig['schema'])) {
-            $schema = $dbConfig['schema'] ?? 'public';
-            $pdo->exec("SET search_path TO " . $pdo->quote($schema));
-        }
-
-        return $pdo;
+        return $this->connector()->connect($engine, is_array($dbConfig) ? $dbConfig : []);
     }
 
-    /**
-     * Build database-specific connection DSN
-     *
-     * Generates connection string with support for:
-     * MySQL:
-     * - Host, port, database name
-     * - Character set configuration
-     * - SSL settings
-     *
-     * PostgreSQL:
-     * - Host, port, database name
-     * - Schema search path
-     * - SSL mode configuration
-     *
-     * SQLite:
-     * - File path handling
-     * - Directory creation
-     * - Journal mode settings
-     *
-     * @param  string $engine Database engine type
-     * @param  array  $config Engine-specific configuration
-     * @return string Formatted DSN string
-     * @throws \Glueful\Http\Exceptions\Domain\BusinessLogicException For unsupported engines
-     */
-    /**
-     * @param array<string, mixed> $config
-     */
-    private function buildDSN(string $engine, array $config): string
+    private function connector(): PdoConnector
     {
-        return match ($engine) {
-            'mysql' => sprintf(
-                'mysql:host=%s;dbname=%s;port=%d;charset=%s',
-                $config['host'] ?? '127.0.0.1',
-                $config['db'] ?? '',
-                $config['port'] ?? 3306,
-                $config['charset'] ?? 'utf8mb4'
-            ),
-            'pgsql' => sprintf(
-                'pgsql:host=%s;port=%d;dbname=%s%s',
-                $config['host'] ?? '127.0.0.1',
-                $config['port'] ?? 5432,
-                $config['db'] ?? 'postgres',
-                $this->pgsqlDsnExtras($config)
-            ),
-            'sqlite' => $this->prepareSQLiteDSN(
-                (isset($config['primary']) && is_string($config['primary']) && $config['primary'] !== '')
-                    ? $config['primary']
-                    : $this->resolveSQLitePath()
-            ),
-            default => throw BusinessLogicException::operationNotAllowed(
-                'database_connection',
-                "Unsupported database engine: {$engine}"
-            ),
-        };
-    }
-
-    /**
-     * Optional pgsql DSN parameters appended only when configured: SSL mode and connect timeout.
-     * (pdo_pgsql honors neither via PDO::ATTR_* for connect, so they belong in the DSN.)
-     *
-     * @param array<string, mixed> $config
-     */
-    private function pgsqlDsnExtras(array $config): string
-    {
-        $extras = '';
-        if (isset($config['sslmode']) && is_string($config['sslmode']) && $config['sslmode'] !== '') {
-            $extras .= ';sslmode=' . $config['sslmode'];
-        }
-        if (isset($config['timeout']) && (int) $config['timeout'] > 0) {
-            $extras .= ';connect_timeout=' . (int) $config['timeout'];
-        }
-        return $extras;
+        return $this->connector ??= new PdoConnector($this->context);
     }
 
     private function getConfig(string $key, mixed $default = null): mixed
@@ -502,54 +398,6 @@ class Connection implements DatabaseInterface
         }
 
         return config($this->context, $key, $default);
-    }
-
-    /**
-     * Prepare SQLite database storage
-     *
-     * Ensures database file location is:
-     * - Accessible
-     * - Has proper permissions
-     * - Parent directory exists
-     *
-     * @param  string $dbPath Target database file path
-     * @return string SQLite connection string
-     * @throws \Glueful\Http\Exceptions\Domain\BusinessLogicException If path is invalid or inaccessible
-     */
-    private function prepareSQLiteDSN(string $dbPath): string
-    {
-        if ($dbPath !== ':memory:' && !str_starts_with($dbPath, 'file:')) {
-            @mkdir(dirname($dbPath), 0755, true); // Ensure directory exists
-        }
-        return "sqlite:{$dbPath}";
-    }
-
-    /**
-     * Resolve a fallback SQLite database path when config is not available.
-     */
-    private function resolveSQLitePath(): string
-    {
-        $path = function_exists('env')
-            ? env('DB_SQLITE_DATABASE', 'storage/database/glueful.sqlite')
-            : ($_ENV['DB_SQLITE_DATABASE'] ?? 'storage/database/glueful.sqlite');
-
-        if (!is_string($path) || $path === '') {
-            $path = 'storage/database/glueful.sqlite';
-        }
-
-        // In-memory (`:memory:`) and `file:` URI databases are not filesystem paths — never
-        // prefix them with the project root (that created a file literally named `:memory:`).
-        // If absolute, use as-is.
-        if (
-            $path === ':memory:' || str_starts_with($path, 'file:') ||
-            str_starts_with($path, '/') || str_starts_with($path, DIRECTORY_SEPARATOR) ||
-            (PHP_OS_FAMILY === 'Windows' && preg_match('/^[a-zA-Z]:/', $path) === 1)
-        ) {
-            return $path;
-        }
-
-        $basePath = $this->context?->getBasePath() ?? (getcwd() ?: dirname(__DIR__, 2));
-        return rtrim($basePath, '/') . '/' . ltrim($path, '/');
     }
 
     /**

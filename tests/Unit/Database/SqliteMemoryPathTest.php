@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Tests\Unit\Database;
 
 use Glueful\Database\Connection;
+use Glueful\Database\PdoConnector;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -69,10 +70,8 @@ final class SqliteMemoryPathTest extends TestCase
     {
         $this->setPath($path);
 
-        $connection = new Connection(['engine' => 'sqlite', 'sqlite' => ['primary' => ':memory:']]);
-        $resolve = new \ReflectionMethod(Connection::class, 'resolveSQLitePath');
-
-        $this->assertSame($path, $resolve->invoke($connection));
+        // No configured primary: the DSN falls back to the resolved path.
+        $this->assertSame('sqlite:' . $path, (new PdoConnector())->dsn('sqlite', []));
     }
 
     public function testRelativePathIsStillResolvedAgainstTheProjectRoot(): void

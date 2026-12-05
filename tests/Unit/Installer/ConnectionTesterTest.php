@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Glueful\Tests\Unit\Installer;
 
-use Glueful\Database\Connection;
+use Glueful\Database\PdoConnector;
 use Glueful\Installer\ConnectionTester;
 use Glueful\Installer\DatabaseConfig;
 use PHPUnit\Framework\TestCase;
@@ -14,12 +14,10 @@ final class ConnectionTesterTest extends TestCase
     public function testPgsqlDsnCarriesConnectTimeoutWhenSet(): void
     {
         // The pgsql connect timeout must land in the DSN (pdo_pgsql ignores PDO::ATTR_TIMEOUT for connect).
-        $conn = new Connection((new DatabaseConfig('sqlite', database: ':memory:'))->toConnectionConfig());
-        $build = new \ReflectionMethod(Connection::class, 'buildDSN');
-        $build->setAccessible(true);
+        $connector = new PdoConnector();
 
-        $with = $build->invoke($conn, 'pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd', 'timeout' => 2]);
-        $without = $build->invoke($conn, 'pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd']);
+        $with = $connector->dsn('pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd', 'timeout' => 2]);
+        $without = $connector->dsn('pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd']);
 
         self::assertStringContainsString('connect_timeout=2', $with);
         self::assertStringNotContainsString('connect_timeout', $without);
@@ -28,12 +26,10 @@ final class ConnectionTesterTest extends TestCase
     public function testPgsqlDsnCarriesSslModeWhenSet(): void
     {
         // sslmode must reach the DSN (pdo_pgsql reads it there), so DatabaseConfig::sslMode takes effect.
-        $conn = new Connection((new DatabaseConfig('sqlite', database: ':memory:'))->toConnectionConfig());
-        $build = new \ReflectionMethod(Connection::class, 'buildDSN');
-        $build->setAccessible(true);
+        $connector = new PdoConnector();
 
-        $with = $build->invoke($conn, 'pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd', 'sslmode' => 'require']);
-        $without = $build->invoke($conn, 'pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd']);
+        $with = $connector->dsn('pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd', 'sslmode' => 'require']);
+        $without = $connector->dsn('pgsql', ['host' => 'h', 'port' => 5432, 'db' => 'd']);
 
         self::assertStringContainsString('sslmode=require', $with);
         self::assertStringNotContainsString('sslmode', $without);
