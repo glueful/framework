@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Http;
 
 use Psr\Http\Message\ServerRequestInterface;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Request Context Service
@@ -48,25 +49,15 @@ class RequestContext
     /**
      * Get client IP address
      *
-     * Checks for forwarded IPs and falls back to REMOTE_ADDR
+     * Same resolution as Symfony's Request::getClientIp(): X-Forwarded-For is honoured only
+     * when REMOTE_ADDR is a configured trusted proxy (security.trusted_proxies); otherwise
+     * the connecting address is returned.
      *
      * @return string
      */
     public function getClientIp(): string
     {
-        // Check for forwarded IP addresses
-        $forwardedFor = $this->getServerParam('HTTP_X_FORWARDED_FOR');
-        if ($forwardedFor !== null) {
-            $ips = array_map('trim', explode(',', $forwardedFor));
-            return $ips[0]; // First IP is the original client
-        }
-
-        $realIp = $this->getServerParam('HTTP_X_REAL_IP');
-        if ($realIp !== null) {
-            return $realIp;
-        }
-
-        return $this->getServerParam('REMOTE_ADDR', '127.0.0.1');
+        return (new Request(server: $this->serverParams))->getClientIp() ?? '127.0.0.1';
     }
 
     /**
