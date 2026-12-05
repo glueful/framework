@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+
+- **`RouteReflectionDocGenerator` split into focused builders.** The 1,600-line class now assembles each operation and delegates parameters to `ParameterDocBuilder`, request bodies to `RequestBodyDocBuilder`, responses to `ResponseDocBuilder`, and handler reflection to `HandlerReflector` (all `@internal`). No behaviour change: the generated OpenAPI paths are byte-identical.
+
 ## [1.105.0] - 2026-12-05 — Aspidiske
 
 Dead-code removal: unreachable, broken or superseded APIs.
