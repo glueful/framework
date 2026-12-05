@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+
+- **`UploadController` split.** Serving a blob's bytes (stored file with Range and ETag, resized variants, cache and security headers) moved to `Glueful\Uploader\BlobResponder`, and the access decisions (uploads.access mode, signed-URL check, visibility gate, shareability) to `Glueful\Uploader\BlobAccessGate`, both `@internal`. The controller's constructor and its public `blobUrl()`, `nativeUrlFor()` and `nativeUrlViaRegistry()` are unchanged. No behaviour change.
+
 ## [1.105.2] - 2026-12-05 — Aspidiske
 
 Health checks stop disclosing configuration; `Router` split into focused collaborators.
