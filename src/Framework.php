@@ -31,6 +31,7 @@ use Glueful\Helpers\Utils;
 use Glueful\Security\RecommendationLog;
 use Glueful\Security\SecurityManager;
 use Glueful\Support\SensitiveParamRedactor;
+use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 use Glueful\Auth\AuthenticationGuard;
 use Glueful\Auth\SessionStore;
@@ -333,7 +334,12 @@ class Framework
             if ($container->has(RequestContext::class)) {
                 $rc = $container->get(RequestContext::class);
                 if (method_exists($rc, 'reset')) {
-                    $rc->reset();
+                    // The request Application::handle() bound, not the globals: a worker server
+                    // may hand the application a request without filling them.
+                    $current = $container->has(ServerRequestInterface::class)
+                        ? $container->get(ServerRequestInterface::class)
+                        : null;
+                    $rc->reset($current instanceof ServerRequestInterface ? $current : null);
                 }
             }
         };

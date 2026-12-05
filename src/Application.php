@@ -9,16 +9,19 @@ use Glueful\Routing\Router;
 use Glueful\Http\BaselineSecurityHeaders;
 use Glueful\Http\ContentSecurityPolicy;
 use Glueful\Http\Cors;
+use Glueful\Http\ServerRequestFactory;
 use Glueful\Http\Exceptions\Contracts\ExceptionHandlerInterface;
 use Glueful\Events\EventService;
 use Glueful\Events\Http\RequestEvent;
 use Glueful\Events\Http\ResponseEvent;
 use Glueful\Support\SensitiveParamRedactor;
+use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Throwable;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Container\Definition\FactoryDefinition;
 use Glueful\Container\Definition\ValueDefinition;
 use Glueful\Container\RebindableContainer;
 
@@ -46,8 +49,8 @@ class Application
     {
         $startTime = microtime(true);
         $requestId = $this->getRequestId();
-        $this->beginRequestLifecycle();
         $this->bindRequest($request);
+        $this->beginRequestLifecycle();
         $this->dispatchHttpEvent(RequestEvent::class, static fn() => new RequestEvent($request));
 
         try {
@@ -162,9 +165,10 @@ class Application
     }
 
     /**
-     * Make the request being handled the one services get from the container. The container's
-     * `Request` is otherwise built once from the globals, so in a long-running worker every
-     * later request would see the first one.
+     * Make the request being handled the one services get from the container, as a Symfony and
+     * a PSR-7 request. Both are otherwise built once from the globals, so in a long-running
+     * worker every later request would see the first one (or, where the server does not fill
+     * the globals, an empty one).
      */
     private function bindRequest(Request $request): void
     {
@@ -175,6 +179,11 @@ class Application
         $this->container->load([
             Request::class => new ValueDefinition(Request::class, $request),
             'request' => new ValueDefinition('request', $request),
+            // Built only if something asks for it (RequestContext does, at request start).
+            ServerRequestInterface::class => new FactoryDefinition(
+                ServerRequestInterface::class,
+                static fn(): ServerRequestInterface => ServerRequestFactory::fromSymfony($request)
+            ),
         ]);
     }
 

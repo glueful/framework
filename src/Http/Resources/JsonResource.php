@@ -80,6 +80,13 @@ class JsonResource implements JsonSerializable, ArrayAccess
     public static ?string $wrap = 'data';
 
     /**
+     * This response's wrapper key, when set with withWrapper()/withoutWrapper().
+     */
+    private ?string $wrapper = null;
+
+    private bool $hasWrapper = false;
+
+    /**
      * Create a new resource instance
      *
      * @param TResource $resource
@@ -180,7 +187,11 @@ class JsonResource implements JsonSerializable, ArrayAccess
     }
 
     /**
-     * Disable data wrapping globally
+     * Disable data wrapping for every resource in the process.
+     *
+     * A boot-time setting: called while handling a request, it would also change every later
+     * response a long-running worker sends. For one response, use withoutWrapper(); for one
+     * resource class, redeclare `public static ?string $wrap = null;` in it.
      */
     public static function withoutWrapping(): void
     {
@@ -188,11 +199,39 @@ class JsonResource implements JsonSerializable, ArrayAccess
     }
 
     /**
-     * Set custom wrapper key
+     * Set the wrapper key for every resource in the process (including when called on a
+     * subclass that does not redeclare `$wrap`).
+     *
+     * A boot-time setting: called while handling a request, it would also change every later
+     * response a long-running worker sends. For one response, use withWrapper(); for one
+     * resource class, redeclare `public static ?string $wrap = 'user';` in it.
      */
     public static function wrap(string $value): void
     {
         static::$wrap = $value;
+    }
+
+    /**
+     * Wrap this response's data under $key (null: no wrapper), whatever the class default.
+     *
+     * @return static
+     */
+    public function withWrapper(?string $key): static
+    {
+        $this->wrapper = $key;
+        $this->hasWrapper = true;
+
+        return $this;
+    }
+
+    /**
+     * Send this response's data unwrapped, whatever the class default.
+     *
+     * @return static
+     */
+    public function withoutWrapper(): static
+    {
+        return $this->withWrapper(null);
     }
 
     /**
@@ -298,8 +337,9 @@ class JsonResource implements JsonSerializable, ArrayAccess
         $data = $this->resolve();
 
         // Apply wrapping
-        if (static::$wrap !== null) {
-            $data = [static::$wrap => $data];
+        $wrapper = $this->hasWrapper ? $this->wrapper : static::$wrap;
+        if ($wrapper !== null) {
+            $data = [$wrapper => $data];
         }
 
         // Merge additional data
