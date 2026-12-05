@@ -13,11 +13,11 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.103.0';
+    public const VERSION = '1.104.0';
 
 
     /** Release code name */
-    public const NAME = 'Arneb';
+    public const NAME = 'Ascella';
 
 
     /** Release date */

@@ -23,6 +23,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.104.0 — Ascella (Released 2026-12-05)
+- **A repeat boot in one process loads route files again** — the route manifest and extension routes files were
+  latched once per process, so a second boot's router had no routes (unless they came from the route cache).
+- **`Framework::resetStatics()`** clears the static query-hook registries extensions fill at boot, plus route latches
+  and per-request statics, for harnesses that boot one app after another; `Glueful\Testing\TestCase` calls it.
+- Notes: minor (new public method); no configuration or schema changes.
+
 ### 1.103.0 — Arneb (Released 2026-12-05)
 - **`RequestContext` follows the handled request** — `Application::handle()` binds a PSR-7 request
   (`ServerRequestFactory::fromSymfony()`), and `RequestContext` resets from it instead of the globals, so
