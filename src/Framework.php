@@ -18,6 +18,8 @@ use Glueful\Container\Definition\ValueDefinition;
 use Glueful\Routing\RouteManifest;
 use Glueful\Cache\CacheTaggingService;
 use Glueful\Cache\CacheInvalidationService;
+use Glueful\Database\Connection;
+use Glueful\Logging\FrameworkLogger;
 use Glueful\Database\ConnectionValidator;
 use Glueful\Database\DevelopmentQueryMonitor;
 use Glueful\Http\RequestId;
@@ -343,7 +345,16 @@ class Framework
             FieldSelectionMetrics::resetShared();
             $reset($ctx);
         });
-        $lifecycle->onEndRequest($reset);
+        $lifecycle->onEndRequest(function (ApplicationContext $ctx) use ($reset): void {
+            // At the end only: a test may wrap handle() in a transaction of its own.
+            $abandoned = Connection::rollBackAbandonedTransactions();
+            if ($abandoned > 0) {
+                FrameworkLogger::for($ctx)->warning('Rolled back a transaction the request left open', [
+                    'transactions' => $abandoned,
+                ]);
+            }
+            $reset($ctx);
+        });
     }
 
     /**

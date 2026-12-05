@@ -19,6 +19,8 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Throwable;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Container\Definition\ValueDefinition;
+use Glueful\Container\RebindableContainer;
 
 /**
  * Application class - handles HTTP requests
@@ -45,6 +47,7 @@ class Application
         $startTime = microtime(true);
         $requestId = $this->getRequestId();
         $this->beginRequestLifecycle();
+        $this->bindRequest($request);
         $this->dispatchHttpEvent(RequestEvent::class, static fn() => new RequestEvent($request));
 
         try {
@@ -156,6 +159,23 @@ class Application
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * Make the request being handled the one services get from the container. The container's
+     * `Request` is otherwise built once from the globals, so in a long-running worker every
+     * later request would see the first one.
+     */
+    private function bindRequest(Request $request): void
+    {
+        if (!$this->container instanceof RebindableContainer) {
+            return;
+        }
+
+        $this->container->load([
+            Request::class => new ValueDefinition(Request::class, $request),
+            'request' => new ValueDefinition('request', $request),
+        ]);
     }
 
     private function beginRequestLifecycle(): void

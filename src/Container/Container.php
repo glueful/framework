@@ -85,6 +85,7 @@ final class Container implements RebindableContainer
         foreach ($defs as $id => $d) {
             $this->definitions[$id] = $d instanceof DefinitionInterface ? $d
                 : (is_callable($d) ? new FactoryDefinition($id, $d) : new ValueDefinition($id, $d));
+            unset($this->singletons[$id]); // a re-pin must not serve the stale resolved instance
         }
     }
 }

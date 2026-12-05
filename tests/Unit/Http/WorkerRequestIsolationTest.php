@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Glueful\Tests\Unit\Http;
 
+use Glueful\Application;
 use Glueful\Auth\UserIdentity;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Bootstrap\RequestLifecycle;
+use Glueful\Container\Container;
 use Glueful\Container\Definition\DefinitionInterface;
+use Glueful\Container\Definition\FactoryDefinition;
 use Glueful\Container\RebindableContainer;
 use Glueful\Controllers\BaseController;
+use Glueful\Database\Connection;
 use Glueful\Framework;
 use Glueful\Http\RequestId;
 use Glueful\Http\RequestUserContext;
@@ -19,6 +23,8 @@ use Glueful\Routing\Router;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Container\NotFoundExceptionInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -220,6 +226,72 @@ final class WorkerRequestIsolationTest extends TestCase
         $controller->useRequest($request);
 
         self::assertSame('second-user', $controller->user()?->uuid());
+    }
+
+    public function testServicesGetTheRequestBeingHandled(): void
+    {
+        $context = new ApplicationContext(sys_get_temp_dir() . '/worker_isolation_' . uniqid());
+        (new RouteCache($context))->clear();
+        // Like RequestProvider: the container's Request is built once, from the globals.
+        $container = new Container([
+            Request::class => new FactoryDefinition(Request::class, static fn() => Request::create('/from-globals')),
+            'request' => new FactoryDefinition('request', static fn($c) => $c->get(Request::class)),
+            LoggerInterface::class => new NullLogger(),
+            ApplicationContext::class => $context,
+        ]);
+        $context->setContainer($container);
+        $container->get(Request::class); // resolved during boot, before any request
+
+        $router = new Router($container);
+        $router->get('/{name}', static fn(): array => [
+            'request' => $container->get(Request::class)->getPathInfo(),
+            'alias' => $container->get('request')->getPathInfo(),
+        ]);
+        $container->load([Router::class => $router]);
+
+        $app = new Application($context);
+        $app->handle(Request::create('/first'));
+        $payload = json_decode((string) $app->handle(Request::create('/second'))->getContent(), true);
+
+        self::assertSame(['request' => '/second', 'alias' => '/second'], $payload['data'] ?? $payload);
+    }
+
+    public function testATransactionLeftOpenIsRolledBackAtTheEndOfTheRequestOnly(): void
+    {
+        $container = new Container([LoggerInterface::class => new NullLogger()]);
+        $context = ApplicationContext::forTesting(dirname(__DIR__, 3));
+        $context->setContainer($container);
+        $framework = (new \ReflectionClass(Framework::class))->newInstanceWithoutConstructor();
+        $this->setPrivate($framework, 'container', $container);
+        $this->callPrivate($framework, 'registerContextServices', $context);
+        $this->callPrivate($framework, 'registerRequestLifecycleHooks', $context);
+        $lifecycle = $container->get(RequestLifecycle::class);
+        self::assertInstanceOf(RequestLifecycle::class, $lifecycle);
+
+        $connection = new Connection([
+            'engine' => 'sqlite',
+            'sqlite' => ['primary' => ':memory:'],
+            'pooling' => ['enabled' => false],
+        ]);
+        $connection->getTransactionManager()->begin();
+
+        // A test may wrap handle() in a transaction of its own: the start of a request keeps it.
+        $lifecycle->beginRequest();
+        self::assertSame(1, $connection->transactionLevel());
+
+        $lifecycle->endRequest();
+        self::assertSame(0, $connection->transactionLevel());
+        self::assertFalse($connection->getPDO()->inTransaction());
+    }
+
+    public function testReloadingAResolvedServiceReplacesIt(): void
+    {
+        $container = new Container(['svc' => new FactoryDefinition('svc', static fn() => 'old')]);
+        self::assertSame('old', $container->get('svc'));
+
+        $container->load(['svc' => 'new']);
+
+        self::assertSame('new', $container->get('svc'));
     }
 
     /** @param array<string, mixed> $services */
