@@ -43,6 +43,9 @@ class PermissionManager implements PermissionManagerInterface
     /** @var list<array<string, mixed>> Debug information collected during operations */
     private static array $debugInfo = [];
 
+    /** Debug entries kept; older ones are dropped so a long-running process stays bounded. */
+    private const MAX_DEBUG_ENTRIES = 1000;
+
     private ?ApplicationContext $context = null;
 
 
@@ -79,13 +82,13 @@ class PermissionManager implements PermissionManagerInterface
             self::$providers[$providerInfo['name'] ?? 'unknown'] = $provider;
 
             if (self::$debugMode) {
-                self::$debugInfo[] = [
+                self::recordDebug([
                     'action' => 'provider_set',
                     'provider' => $providerInfo['name'] ?? 'unknown',
                     'timestamp' => time(),
                     'config' => $config,
                     'core_permissions_validated' => true
-                ];
+                ]);
             }
         } catch (\Exception $e) {
             throw new PermissionException("Failed to initialize permission provider: " . $e->getMessage(), 0, $e);
@@ -130,7 +133,7 @@ class PermissionManager implements PermissionManagerInterface
                 $result = self::$activeProvider->can($userUuid, $permission, $resource, $context);
                 $endTime = microtime(true);
                 if (self::$debugMode) {
-                    self::$debugInfo[] = [
+                    self::recordDebug([
                         'action' => 'permission_check',
                         'via' => 'provider',
                         'user' => $userUuid,
@@ -140,12 +143,12 @@ class PermissionManager implements PermissionManagerInterface
                         'result' => $result,
                         'duration_ms' => ($endTime - $startTime) * 1000,
                         'timestamp' => time()
-                    ];
+                    ]);
                 }
                 return $result;
             } catch (\Exception $e) {
                 if (self::$debugMode) {
-                    self::$debugInfo[] = [
+                    self::recordDebug([
                         'action' => 'permission_check_error',
                         'via' => 'provider',
                         'user' => $userUuid,
@@ -154,7 +157,7 @@ class PermissionManager implements PermissionManagerInterface
                         'context' => $context,
                         'error' => $e->getMessage(),
                         'timestamp' => time()
-                    ];
+                    ]);
                 }
                 throw new PermissionException("Permission check failed: " . $e->getMessage(), 0, $e);
             }
@@ -215,7 +218,7 @@ class PermissionManager implements PermissionManagerInterface
         $endTime = microtime(true);
 
         if (self::$debugMode) {
-            self::$debugInfo[] = [
+            self::recordDebug([
                 'action' => 'permission_check',
                 'via' => ($mode === 'combine' && self::$activeProvider !== null) ? 'provider+gate' : 'gate',
                 'user' => $userUuid,
@@ -225,7 +228,7 @@ class PermissionManager implements PermissionManagerInterface
                 'result' => $decision,
                 'duration_ms' => ($endTime - $startTime) * 1000,
                 'timestamp' => time()
-            ];
+            ]);
         }
 
         return $decision === \Glueful\Permissions\Vote::GRANT;
@@ -257,13 +260,13 @@ class PermissionManager implements PermissionManagerInterface
             return $this->can($userUuid, $permission, $resource, $context);
         } catch (\Exception $e) {
             if (self::$debugMode) {
-                self::$debugInfo[] = [
+                self::recordDebug([
                     'action' => 'token_permission_check_error',
                     'permission' => $permission,
                     'resource' => $resource,
                     'error' => $e->getMessage(),
                     'timestamp' => time()
-                ];
+                ]);
             }
             throw new PermissionException("Token permission check failed: " . $e->getMessage(), 0, $e);
         }
@@ -309,7 +312,7 @@ class PermissionManager implements PermissionManagerInterface
             $result = self::$activeProvider->assignPermission($userUuid, $permission, $resource, $options);
 
             if (self::$debugMode) {
-                self::$debugInfo[] = [
+                self::recordDebug([
                     'action' => 'permission_assigned',
                     'user' => $userUuid,
                     'permission' => $permission,
@@ -317,7 +320,7 @@ class PermissionManager implements PermissionManagerInterface
                     'options' => $options,
                     'result' => $result,
                     'timestamp' => time()
-                ];
+                ]);
             }
 
             return $result;
@@ -345,14 +348,14 @@ class PermissionManager implements PermissionManagerInterface
             $result = self::$activeProvider->revokePermission($userUuid, $permission, $resource);
 
             if (self::$debugMode) {
-                self::$debugInfo[] = [
+                self::recordDebug([
                     'action' => 'permission_revoked',
                     'user' => $userUuid,
                     'permission' => $permission,
                     'resource' => $resource,
                     'result' => $result,
                     'timestamp' => time()
-                ];
+                ]);
             }
 
             return $result;
@@ -383,14 +386,14 @@ class PermissionManager implements PermissionManagerInterface
             $result = self::$activeProvider->assignRole($userUuid, $roleSlug, $options);
 
             if (self::$debugMode) {
-                self::$debugInfo[] = [
+                self::recordDebug([
                     'action' => 'role_assigned',
                     'user' => $userUuid,
                     'role' => $roleSlug,
                     'options' => $options,
                     'result' => $result,
                     'timestamp' => time()
-                ];
+                ]);
             }
 
             return $result;
@@ -420,13 +423,13 @@ class PermissionManager implements PermissionManagerInterface
             $result = self::$activeProvider->revokeRole($userUuid, $roleSlug);
 
             if (self::$debugMode) {
-                self::$debugInfo[] = [
+                self::recordDebug([
                     'action' => 'role_revoked',
                     'user' => $userUuid,
                     'role' => $roleSlug,
                     'result' => $result,
                     'timestamp' => time()
-                ];
+                ]);
             }
 
             return $result;
@@ -505,6 +508,17 @@ class PermissionManager implements PermissionManagerInterface
         self::$debugMode = $enabled;
         if (!$enabled) {
             self::$debugInfo = [];
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     */
+    private static function recordDebug(array $entry): void
+    {
+        self::$debugInfo[] = $entry;
+        if (count(self::$debugInfo) > self::MAX_DEBUG_ENTRIES) {
+            self::$debugInfo = array_slice(self::$debugInfo, -self::MAX_DEBUG_ENTRIES);
         }
     }
 
@@ -676,13 +690,13 @@ class PermissionManager implements PermissionManagerInterface
 
         // Log successful validation if in debug mode
         if (self::$debugMode) {
-            self::$debugInfo[] = [
+            self::recordDebug([
                 'action' => 'core_permissions_validated',
                 'provider' => $providerName,
                 'core_permissions' => PermissionStandards::CORE_PERMISSIONS,
                 'provider_permissions' => $availablePermissionSlugs,
                 'timestamp' => time()
-            ];
+            ]);
         }
     }
 

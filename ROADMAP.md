@@ -23,6 +23,16 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.103.0 — Arneb (Released 2026-12-05)
+- **`RequestContext` follows the handled request** — `Application::handle()` binds a PSR-7 request
+  (`ServerRequestFactory::fromSymfony()`), and `RequestContext` resets from it instead of the globals, so
+  token lookups work in worker servers that do not fill them.
+- **Per-response resource wrapper** — `JsonResource::withWrapper()` / `withoutWrapper()`; the static
+  `wrap()` / `withoutWrapping()` are documented as boot-time settings.
+- **Cache tag mappings read per operation**, so workers neither miss keys other processes tagged nor erase their tags.
+- `PermissionManager` debug log capped at 1000 entries; a scalar JSON body no longer makes `fromGlobals()` throw.
+- Notes: minor (new public methods); no configuration or schema changes.
+
 ### 1.102.1 — Arkab (Released 2026-12-05)
 - **The container's `Request` is the request being handled** — `Application::handle()` binds it, so services
   resolving `Request`/`'request'` in a worker no longer see the first request.

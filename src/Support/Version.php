@@ -13,11 +13,11 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.102.1';
+    public const VERSION = '1.103.0';
 
 
     /** Release code name */
-    public const NAME = 'Arkab';
+    public const NAME = 'Arneb';
 
 
     /** Release date */

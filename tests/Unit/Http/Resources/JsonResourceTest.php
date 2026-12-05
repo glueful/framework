@@ -97,6 +97,20 @@ class JsonResourceTest extends TestCase
         JsonResource::wrap('data');
     }
 
+    public function testOneResponseCanChangeItsWrapperWithoutAffectingOthers(): void
+    {
+        $data = ['name' => 'John'];
+
+        $unwrapped = json_decode((string) JsonResource::make($data)->withoutWrapper()->toResponse()->getContent(), true);
+        $custom = json_decode((string) JsonResource::make($data)->withWrapper('user')->toResponse()->getContent(), true);
+        $default = json_decode((string) JsonResource::make($data)->toResponse()->getContent(), true);
+
+        $this->assertSame('John', $unwrapped['name']);
+        $this->assertArrayNotHasKey('data', $unwrapped);
+        $this->assertSame($data, $custom['user']);
+        $this->assertSame($data, $default['data']);
+    }
+
     public function testAdditionalDataIsMerged(): void
     {
         $data = ['name' => 'John'];

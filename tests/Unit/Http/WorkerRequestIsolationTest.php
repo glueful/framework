@@ -15,14 +15,17 @@ use Glueful\Container\RebindableContainer;
 use Glueful\Controllers\BaseController;
 use Glueful\Database\Connection;
 use Glueful\Framework;
+use Glueful\Http\RequestContext;
 use Glueful\Http\RequestId;
 use Glueful\Http\RequestUserContext;
+use Glueful\Http\ServerRequestFactory;
 use Glueful\Routing\Middleware\AuthMiddleware;
 use Glueful\Routing\RouteCache;
 use Glueful\Routing\Router;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Container\NotFoundExceptionInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\Request;
@@ -282,6 +285,56 @@ final class WorkerRequestIsolationTest extends TestCase
         $lifecycle->endRequest();
         self::assertSame(0, $connection->transactionLevel());
         self::assertFalse($connection->getPDO()->inTransaction());
+    }
+
+    public function testRequestContextDescribesTheHandledRequestNotTheGlobals(): void
+    {
+        // A worker server may hand the application a request without filling the PHP globals.
+        $context = new ApplicationContext(sys_get_temp_dir() . '/worker_isolation_' . uniqid());
+        (new RouteCache($context))->clear();
+        $container = new Container([
+            ServerRequestInterface::class => new FactoryDefinition(
+                ServerRequestInterface::class,
+                static fn() => ServerRequestFactory::fromGlobals()
+            ),
+            RequestContext::class => new FactoryDefinition(
+                RequestContext::class,
+                static fn($c) => new RequestContext($c->get(ServerRequestInterface::class))
+            ),
+            LoggerInterface::class => new NullLogger(),
+            ApplicationContext::class => $context,
+        ]);
+        $context->setContainer($container);
+        $framework = (new \ReflectionClass(Framework::class))->newInstanceWithoutConstructor();
+        $this->setPrivate($framework, 'container', $container);
+        $this->callPrivate($framework, 'registerContextServices', $context);
+        $this->callPrivate($framework, 'registerRequestLifecycleHooks', $context);
+        $container->get(RequestContext::class); // resolved during boot
+
+        $router = new Router($container);
+        $router->post('/{name}', static function () use ($container): array {
+            $rc = $container->get(RequestContext::class);
+            return ['token' => $rc->getBearerToken(), 'title' => $rc->getBodyParam('title')];
+        });
+        $container->load([Router::class => $router]);
+        $app = new Application($context);
+
+        $payloads = [];
+        foreach (['first', 'second'] as $name) {
+            $request = Request::create('/' . $name, 'POST', server: [
+                'HTTP_AUTHORIZATION' => 'Bearer token-' . $name,
+                'CONTENT_TYPE' => 'application/json',
+            ], content: (string) json_encode(['title' => 'title-' . $name]));
+            $response = $app->handle($request);
+            $app->terminate($request, $response);
+            $payload = json_decode((string) $response->getContent(), true);
+            $payloads[] = $payload['data'] ?? $payload;
+        }
+
+        self::assertSame([
+            ['token' => 'token-first', 'title' => 'title-first'],
+            ['token' => 'token-second', 'title' => 'title-second'],
+        ], $payloads);
     }
 
     public function testReloadingAResolvedServiceReplacesIt(): void

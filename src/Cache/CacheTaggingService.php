@@ -74,6 +74,7 @@ class CacheTaggingService
             return;
         }
 
+        self::loadTagMappings();
         self::$keyTags[$key] = array_unique(array_merge(self::$keyTags[$key] ?? [], $tags));
 
         foreach ($tags as $tag) {
@@ -133,7 +134,7 @@ class CacheTaggingService
         }
 
         self::loadTagMappings();
-        $keys = self::getTaggedKeys($tag);
+        $keys = self::$tagMappings[$tag] ?? [];
         $invalidated = [];
         $failed = [];
 
@@ -397,44 +398,32 @@ class CacheTaggingService
         }
     }
 
+    /**
+     * Read the mappings from the cache, the source of truth shared by every process.
+     *
+     * Read on every operation, not once per process: the mappings are written back whole, so a
+     * long-running worker writing its stale copy would drop tags other processes recorded since.
+     * If the cache cannot be read, the copy in memory is kept.
+     */
     private static function loadTagMappings(): void
     {
-        static $loaded = false;
-
-        if ($loaded) {
+        $cache = self::getCacheInstance();
+        if ($cache === null) {
             return;
         }
 
         try {
-            $cache = self::getCacheInstance();
-            $mappings = null;
-            $keyTags = null;
-            if ($cache !== null) {
-                try {
-                    $mappings = $cache->get('_cache_tag_mappings');
-                    $keyTags = $cache->get('_cache_key_tags');
-                } catch (\Exception $e) {
-                    FrameworkLogger::for(null)->warning(
-                        'Cache get failed for tag mappings',
-                        ['error' => $e->getMessage()]
-                    );
-                }
-            }
-
-            if (is_array($mappings)) {
-                /** @var array<string, array<int, string>> $mappings */
-                self::$tagMappings = $mappings;
-            }
-
-            if (is_array($keyTags)) {
-                /** @var array<string, array<int, string>> $keyTags */
-                self::$keyTags = $keyTags;
-            }
-
-            $loaded = true;
+            $mappings = $cache->get('_cache_tag_mappings');
+            $keyTags = $cache->get('_cache_key_tags');
         } catch (\Exception $e) {
             FrameworkLogger::for(null)->warning('Failed to load cache tag mappings', ['error' => $e->getMessage()]);
+            return;
         }
+
+        /** @var array<string, array<int, string>> $mappings */
+        self::$tagMappings = is_array($mappings) ? $mappings : [];
+        /** @var array<string, array<int, string>> $keyTags */
+        self::$keyTags = is_array($keyTags) ? $keyTags : [];
     }
 
     private static function persistTagMappings(): void
