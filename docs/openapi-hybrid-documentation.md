@@ -1,8 +1,12 @@
 # Code-First OpenAPI — Behavior & Implementation Plan
 
-Status: describes what the reflect-only generator does **today**, identifies the two
-remaining sources of attribute noise, and specifies the two changes that remove
-them. Implementation-ready.
+Status: **shipped in 1.59.0.** Both changes below (A: default error bodies, B:
+descriptions on `#[FromQuery]`/`#[FromRoute]`) are implemented; the doc is kept as the
+design record. Since 1.105.1 `RouteReflectionDocGenerator` assembles each operation and
+delegates to `@internal` collaborators in `src/Support/Documentation/`:
+`ParameterDocBuilder` (path, query, field-selection and `RequestData`-source parameters),
+`RequestBodyDocBuilder`, `ResponseDocBuilder` (default, attribute and return-type
+responses) and `HandlerReflector`. Method names below are the current ones.
 
 Glueful's OpenAPI generator is code-first. `RouteReflectionDocGenerator` reads the
 live `Router` table and controller signatures and uses attributes only for what PHP
@@ -25,7 +29,7 @@ policy class. It closes the gap by extending inference the generator already doe
 - **Security** from route middleware via `SecuritySchemeRegistry` +
   `config('documentation.middleware_map')` (e.g. `auth → BearerAuth`,
   `api_key → ApiKeyAuth`).
-- **Default responses** from route shape (`buildResponses()`):
+- **Default responses** from route shape (`ResponseDocBuilder::defaults()`):
   - `200` always;
   - `401` + `403` when the route is **secured** (has security-mapped middleware);
   - `429` (with `Retry-After` / `X-RateLimit-*` headers) when the route is
@@ -54,7 +58,7 @@ That method carries ~80 lines of attributes: 1 `#[ApiOperation]` (unique prose),
 6 `#[QueryParam]`, and 8 `#[ApiResponse]` (`200, 401, 403, 404, 422, 429, 500`). Two
 concrete causes, each a small generator gap:
 
-1. **Inferred error responses carry no body schema.** `buildResponses()` emits
+1. **Inferred error responses carried no body schema.** `defaults()` emitted
    `401`/`403`/`429` as bare `{description}` objects — no `content`/schema. So a
    developer redeclares `#[ApiResponse(401, schema: ErrorResponse::class, envelope:
    false, …)]` (and `403`, `429`, plus a `500` that is not inferred at all) purely to
@@ -62,7 +66,7 @@ concrete causes, each a small generator gap:
    they repeat on every delivery method.
 
 2. **`#[FromQuery]` cannot carry a description.** It is a bare marker;
-   `buildRequestDataSourceParameters()` derives each query param's schema from
+   `ParameterDocBuilder::buildRequestDataSourceParameters()` derives each query param's schema from
    `#[Rule]` and its required-ness from the default value, but reads **no
    description**. The reflector only picks up a description from a same-line
    `@var Type description` docblock — which cannot hold the multi-sentence prose in
@@ -106,7 +110,7 @@ schema. Use a **slim inline error schema**, app-overridable by class.
   ],
   ```
 
-- **`RouteReflectionDocGenerator`** —
+- **`ResponseDocBuilder`** —
   1. Add `buildDefaultErrorBody(): array` returning the body once: the configured
      `errors.schema` reflected via `ClassSchemaReflector` (request/response mode,
      `envelope:false`) when set, else the built-in slim inline shape:
@@ -120,7 +124,7 @@ schema. Use a **slim inline error schema**, app-overridable by class.
          'required' => ['success', 'message'],
      ]]]]
      ```
-  2. In `buildResponses(bool $isSecured, bool $rateLimited)`, merge that body into the
+  2. In `defaults(bool $isSecured, bool $rateLimited)`, merge that body into the
      `401`/`403`/`429` entries (keep the existing `429` headers), set each
      `description` from `errors.descriptions`, and seed any `errors.always` statuses
      (e.g. `500`).
@@ -149,7 +153,7 @@ Make the query-DTO move lossless.
   ```
   (Both remain valid as bare `#[FromQuery]` — args are optional.)
 
-- **`RouteReflectionDocGenerator::buildRequestDataSourceParameters()`** — when
+- **`ParameterDocBuilder::buildRequestDataSourceParameters()`** — when
   building each parameter, read the `FromQuery`/`FromRoute` instance and set
   `$parameter['description']` and, when present, `schema['example']`. No other call
   site changes.

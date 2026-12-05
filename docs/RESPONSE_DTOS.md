@@ -501,7 +501,7 @@ Typed request/response DTOs were deliberately **not** applied to the following c
 | **Bare non-envelope probes** | `HealthController::liveness`, `startup` | Return a raw `Response` with no envelope; converting to `ResponseData` would add an envelope that breaks the probe contract |
 | **Free-form / dynamic response blobs** | `HealthController::index`/`cache`/`detailed`/`queue`, `MetricsController` | Response shape is large and data-driven; a fixed-property DTO cannot represent it faithfully |
 | **Response-level headers / caching** | `HealthController::database`, `HealthController::cache` | **Key boundary.** These endpoints wrap their success response in `privateCached()` to attach `Cache-Control` headers. A `ResponseData` return controls body, status, and envelope message — it cannot carry response-level headers. Endpoints that must set `Cache-Control`, `ETag`, or other response headers stay manual. |
-| **Not route-wired** | `WebhookController`, `ConfigController`, `ExtensionsController` | Routes not registered; migration is deferred to the wiring decision |
+| **Not route-wired** | `WebhookController`, `ExtensionsController` | Routes not registered; migration is deferred to the wiring decision |
 
 The full per-method decision table (including every route-wired method and the rationale for each decision) is in `docs/implementation-plans/phase-d-controller-inventory.md`.
 

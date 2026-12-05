@@ -169,9 +169,10 @@ return [
     | Worker Management
     |--------------------------------------------------------------------------
     |
-    | These options control worker behavior including auto-scaling, resource
-    | limits, and performance tuning. Auto-scaling can automatically adjust
-    | the number of workers based on queue size and system load.
+    | These options control worker behavior including per-queue tuning and
+    | performance. The ops-only keys (workers/max_workers/auto_scale) and the
+    | process/auto-scaling/resource/supervisor blocks moved to the
+    | `glueful/queue-ops` extension (queue_ops.*).
     |
     */
 

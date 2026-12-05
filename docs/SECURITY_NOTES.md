@@ -79,20 +79,18 @@ the "What would close it" column is the work item.
   URI into an exception message — put it in the context, which *is* redacted), or
   an opt-in message-scanning processor on the log channel.
 
-### Dormant raw-URL logging surfaces
+### Dormant raw-URL metadata surface
 
-- **Where:** `Glueful\Logging\LogManager::logApiRequest()` (no in-framework
-  callers); `Glueful\Http\RequestUserContext::getRequestMetadata()` (stores raw
-  `REQUEST_URI` as request metadata, not a log emission). These are the only two
-  raw-URL surfaces left after the 1.78.0 sweep routed every live log/metric/span
-  call site through the redactor.
-- **What:** These public APIs would record unredacted URLs if a consumer wires
-  them up.
-- **Why accepted:** Neither is called by the framework itself; redacting
-  metadata that consumers may need intact is a behavioral decision best made at
-  the emission point.
-- **What would close it:** Route their URL fields through
-  `SensitiveParamRedactor` (do this if `logApiRequest()` ever gains a caller).
+- **Where:** `Glueful\Http\RequestUserContext::getRequestMetadata()` (stores raw
+  `REQUEST_URI` as request metadata, not a log emission). It is the only raw-URL
+  surface left after the 1.78.0 sweep routed every live log/metric/span call site
+  through the redactor; `LogManager::logApiRequest()`, the other one, was removed in
+  1.105.0.
+- **What:** A consumer that logs this metadata would record unredacted URLs.
+- **Why accepted:** The framework does not log it itself; redacting metadata that
+  consumers may need intact is a behavioral decision best made at the emission point.
+- **What would close it:** Route the URL field through `SensitiveParamRedactor` at
+  the point a consumer logs it.
 
 ---
 

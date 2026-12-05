@@ -8,6 +8,20 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.105.6] - 2026-12-05 — Aspidiske
+
+Schedulers release their pooled connection; the OpenAPI server URL honours `BASE_URL`.
+
+### Fixed
+
+- **The OpenAPI server URL falls back to `BASE_URL`.** The framework's `config/documentation.php` resolved the documented server from `API_SERVER_URL` and then `APP_URL`, skipping `BASE_URL`, the app's canonical address (`app.urls.base`). The skeleton's copy already did this, but apps without that copy documented `http://localhost` when only `BASE_URL` was set. The order is now `API_SERVER_URL`, then `BASE_URL`, then `APP_URL`.
+- **A dropped `JobScheduler` releases its pooled database connection.** The scheduler kept its job closures in `$this->jobs`, and each one was bound to `$this`. That reference cycle kept a scheduler, its `Connection` and the pooled handle alive until PHP's cycle collector ran. A second scheduler on SQLite (one-connection pool) waited out the full 30-second acquisition timeout. On other drivers, every scheduler created in a long-running process held a pool slot. The closures are now static and capture only the application context.
+- `config/queue.php`: the worker-options comment no longer describes auto-scaling and resource limits, which moved to `glueful/queue-ops`.
+
+### Documentation
+
+- Removed references to code deleted or moved in 1.105.0–1.105.1. `SECURITY_NOTES.md` no longer lists the removed `LogManager::logApiRequest()`, and `RESPONSE_DTOS.md` no longer lists `ConfigController`. `openapi-hybrid-documentation.md` is now marked as shipped in 1.59.0 and points at the split `ParameterDocBuilder` / `ResponseDocBuilder` methods.
+
 ## [1.105.5] - 2026-12-05 — Aspidiske
 
 The client IP honours trusted proxies only.

@@ -23,6 +23,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.105.6 — Aspidiske (Released 2026-12-05)
+- **Scheduler releases its pooled connection** — stored job closures were bound to `$this`, a reference cycle that kept
+  a dropped `JobScheduler` and its pooled handle alive until GC (a 30-second pool wait on SQLite); now static.
+- **OpenAPI server URL falls back to `BASE_URL`** (then `APP_URL`), matching the skeleton's config.
+- Docs: references to code removed or moved in 1.105.0–1.105.1 dropped.
+- Notes: patch; no schema changes.
+
 ### 1.105.5 — Aspidiske (Released 2026-12-05)
 - **Security: client IP honours trusted proxies only** — `RequestContext::getClientIp()` (session `ip_address`,
   auth-failure events), `Utils::getClientIp()` and `LockdownMiddleware`'s fallback trusted `X-Forwarded-For`/`X-Real-IP`
