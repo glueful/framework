@@ -237,11 +237,16 @@ class JobScheduler
      */
     private function databaseJobCallback(array $job): \Closure
     {
-        return function () use ($job) {
+        // Static, capturing only the context: a closure bound to $this and stored in $this->jobs
+        // is a reference cycle, which kept the scheduler (and its pooled connection) alive after
+        // the last reference went away, until the cycle collector ran.
+        $context = $this->context;
+
+        return static function () use ($job, $context) {
             $handlerClass = (string) $job['handler_class'];
 
             try {
-                $parameters = (new QueuePayloadSigner($this->context))
+                $parameters = (new QueuePayloadSigner($context))
                     ->decodeScheduledParameters(
                         $handlerClass,
                         $job['parameters'] ?? null,
@@ -261,7 +266,7 @@ class JobScheduler
             // The handler class name comes from a stored row — gate it through the resolver
             // (JobInterface required) instead of instantiating whatever the table names.
             try {
-                $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $this->context);
+                $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $context);
             } catch (\Throwable $e) {
                 // Refusing a handler is a failed run, not a successful one: throw so the run is
                 // recorded as failed and next_run is not advanced as if the job had done its work.
@@ -601,12 +606,14 @@ class JobScheduler
                     // In-memory job: resolve and run the handler exactly as a database job is run
                     // (JobInterface required, the application context handed over). The parameters
                     // come from the app's own config file, so no payload signature is involved.
-                    $this->register($job['schedule'], function () use ($job) {
+                    // Static for the same reason as databaseJobCallback(): no cycle through $this.
+                    $context = $this->context;
+                    $this->register($job['schedule'], static function () use ($job, $context) {
                         $handlerClass = (string) $job['handler_class'];
                         $parameters = (array) ($job['parameters'] ?? []);
 
                         try {
-                            $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $this->context);
+                            $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $context);
                         } catch (\Throwable $e) {
                             throw new \RuntimeException(
                                 "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
