@@ -8,6 +8,27 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.105.2] - 2026-12-05 — Aspidiske
+
+Health checks stop disclosing configuration; `Router` split into focused collaborators.
+
+### Changed
+
+- **`Router` split into focused collaborators.** The 1,640-line class keeps registration, groups, matching, `dispatch()`, named routes and route switches, and delegates the rest to `@internal` classes in `Glueful\Routing\Internal`: `HandlerInvoker` (argument resolution, DTO hydration, `#[ResponseStatus]`, per-request controller binding), `MiddlewarePipeline` (pipeline build/cache, middleware and PSR-15 resolution), `ResponseNormalizer` (return value → Response), `PreflightCors` (automatic OPTIONS headers) and `CachedRouteHydrator` (routes from the route cache). No behaviour change: responses from a dispatch snapshot (preflight, HEAD, 404/405, auth, validation) are identical. The protected `maybeWrapPsr15Middleware()` (from `Psr15MiddlewareResolverTrait`) is no longer on `Router`.
+
+### Security
+
+- **Health checks no longer disclose configuration or exception text.** With the migrations table missing, the public `/health` endpoints returned `_debug_env` and `_debug_config` blocks (database host and name, the server's base path) whatever `app.debug` was set to, and a failed database or cache check returned the raw exception message, which can name hosts, users or credentials. The debug blocks are removed; exception text is shown only with `app.debug` on and is otherwise logged.
+
+### Fixed
+
+- **`[$instance, 'method']` route handlers dispatch.** They registered, but dispatching one passed the object to the container as a class name and threw a `TypeError`.
+
+### Upgrade Notes
+
+- No configuration or schema changes. Monitors that parsed exception text from a failed health check now get a short summary (`Database error`, `Cache error`) unless `app.debug` is on; the full text is in the framework log.
+- `Router` no longer has the protected `maybeWrapPsr15Middleware()`; only a subclass calling it is affected.
+
 ## [1.105.1] - 2026-12-05 — Aspidiske
 
 Internal refactor of the OpenAPI reflect generator; no behaviour change.

@@ -23,6 +23,14 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.105.2 — Aspidiske (Released 2026-12-05)
+- **Security: health checks stop disclosing configuration** — the public `/health` endpoints returned `_debug_env`/
+  `_debug_config` (DB host/name, base path) when migrations were missing, and raw exception text on failure.
+- **`Router` split** into `@internal` `HandlerInvoker`, `MiddlewarePipeline`, `ResponseNormalizer`, `PreflightCors`
+  and `CachedRouteHydrator`; dispatch behaviour unchanged.
+- **`[$instance, 'method']` route handlers dispatch** instead of throwing a `TypeError`.
+- Notes: patch; no configuration or schema changes.
+
 ### 1.105.1 — Aspidiske (Released 2026-12-05)
 - **`RouteReflectionDocGenerator` split** into `ParameterDocBuilder`, `RequestBodyDocBuilder`, `ResponseDocBuilder`
   and `HandlerReflector` (all `@internal`); the generator keeps operation assembly. Generated output is byte-identical.

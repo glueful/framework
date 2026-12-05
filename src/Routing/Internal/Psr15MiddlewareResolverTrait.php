@@ -6,21 +6,22 @@ namespace Glueful\Routing\Internal;
 
 use Glueful\Http\Bridge\Psr15\Psr15AdapterFactory;
 use Psr\Http\Server\MiddlewareInterface as Psr15Middleware;
-use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Mixin/trait to be used by Router or MiddlewareResolver component.
- * Detects PSR-15 middleware services and wraps them.
+ * Detects PSR-15 middleware services and wraps them. Used by {@see MiddlewarePipeline}.
  *
  * @property \Psr\Container\ContainerInterface $container
  */
 trait Psr15MiddlewareResolverTrait
 {
     /**
+     * Wrap a PSR-15 middleware as a `callable(Request, callable): Response`. Anything else,
+     * or a PSR-15 middleware left unwrapped (auto_detect off, or no bridge in non-strict
+     * mode), is returned unchanged for the caller to handle.
+     *
      * @param mixed $service A resolved middleware service from container
      * @param array<string, mixed> $config HTTP configuration array
-     * @return callable(Request, callable): Response|mixed
+     * @return mixed
      */
     protected function maybeWrapPsr15Middleware($service, array $config)
     {
