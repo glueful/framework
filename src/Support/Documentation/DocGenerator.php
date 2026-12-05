@@ -23,12 +23,6 @@ class DocGenerator
     /** @var array<string, mixed> OpenAPI schemas storage */
     private array $schemas = [];
 
-    /** @var list<mixed> Extension tags storage */
-    private array $extensionTags = [];
-
-    /** @var string|null Server URL discovered from merged definition files */
-    private ?string $discoveredServerUrl = null;
-
     /** @var string OpenAPI version to use */
     private string $openApiVersion;
     private ?ApplicationContext $context;
@@ -66,54 +60,6 @@ class DocGenerator
     public function setSecurityRegistry(SecuritySchemeRegistry $registry): void
     {
         $this->registry = $registry;
-    }
-
-    /**
-     * Advertise ?fields= and ?expand= query parameters on a documented route.
-     *
-     * Call this from controller-reflection code when a route carries
-     * #[Fields(allowed: [...], strict: true)]. The fields enum constrains
-     * what generated SDKs surface in their typed query interfaces.
-     *
-     * @param list<string> $allowedFields Field paths permitted by the route
-     */
-    public function addRouteWithFieldsAttribute(
-        string $method,
-        string $path,
-        array $allowedFields,
-        bool $strict = true,
-    ): void {
-        $verb = strtolower($method);
-        $existing = $this->paths[$path][$verb] ?? [];
-        $parameters = $existing['parameters'] ?? [];
-
-        $parameters[] = [
-            'name' => 'fields',
-            'in' => 'query',
-            'description' => 'Comma-separated list of fields to include in the response'
-                . ($strict ? ' (strict whitelist).' : '.'),
-            'schema' => [
-                'type' => 'array',
-                'items' => ['type' => 'string', 'enum' => $allowedFields],
-            ],
-            'style' => 'form',
-            'explode' => false,
-        ];
-
-        $parameters[] = [
-            'name' => 'expand',
-            'in' => 'query',
-            'description' => 'Comma-separated list of related resources to expand.',
-            'schema' => [
-                'type' => 'array',
-                'items' => ['type' => 'string'],
-            ],
-            'style' => 'form',
-            'explode' => false,
-        ];
-
-        $existing['parameters'] = $parameters;
-        $this->paths[$path][$verb] = $existing;
     }
 
     /**
@@ -238,35 +184,6 @@ class DocGenerator
     }
 
     /**
-     * Generate documentation from table definition
-     *
-     * Creates API documentation for database table endpoints.
-     *
-     * @param string $filename JSON definition file path
-     */
-    public function generateFromJson(string $filename): void
-    {
-        $jsonContent = file_get_contents($filename);
-        if ($jsonContent === false || $jsonContent === '') {
-            $this->logger()->warning('DocGenerator: Could not read table definition file', ['file' => $filename]);
-            return;
-        }
-
-        $definition = json_decode($jsonContent, true);
-        if ($definition === null || $definition === false) {
-            $this->logger()->warning('DocGenerator: Invalid JSON in table definition file', ['file' => $filename]);
-            return;
-        }
-
-        $tableName = $definition['table']['name'];
-        // Use table name directly instead of JSON filename
-        $resourcePath = strtolower($tableName);
-
-        $this->addPathsFromJson($resourcePath, $tableName, $definition);
-        $this->addSchemaFromJson($tableName, $definition);
-    }
-
-    /**
      * Generate documentation from custom API definition
      *
      * Creates API documentation for custom endpoints.
@@ -304,139 +221,6 @@ class DocGenerator
         // Process the documentation definition
         $this->addPathsFromDocJson($definition);
         $this->addSchemaFromDocJson($definition);
-    }
-
-    /**
-     * Generate documentation from extension definitions
-     *
-     * Finds and processes OpenAPI definition files in extensions directories.
-     *
-     * @param string $extensionsPath Path to the extensions directory
-     */
-    public function generateFromExtensions(?string $extensionsPath = null): void
-    {
-        if ($extensionsPath === null) {
-            $extensionsPath = $this->getConfig('documentation.paths.extension_definitions', '');
-        }
-
-        if (!is_dir($extensionsPath)) {
-            $this->logger()->warning('Extensions documentation directory not found', ['path' => $extensionsPath]);
-            return;
-        }
-
-        // Scan extension directories
-        $extensionEntries = glob($extensionsPath . '/*');
-        $extensionDirs = array_filter($extensionEntries === false ? [] : $extensionEntries, 'is_dir');
-
-        foreach ($extensionDirs as $extDir) {
-            $extName = basename($extDir);
-            $extFiles = glob($extDir . '/*.json');
-            if ($extFiles === false) {
-                continue;
-            }
-
-            foreach ($extFiles as $extFile) {
-                $this->mergeExtensionDefinition($extFile, $extName);
-            }
-        }
-    }
-
-    /**
-     * Merge an explicit list of extension definition fragment files.
-     *
-     * Unlike {@see generateFromExtensions()}, which globs a whole directory and
-     * therefore re-merges fragments left over from previous runs, this method
-     * merges ONLY the files it is given. Callers pass the list of fragment files
-     * produced by the current generation run, eliminating stale-fragment leakage.
-     *
-     * The extension name (used as the schema prefix) is derived from the parent
-     * directory of each fragment, matching the {extDir}/{name}/{name}.json layout
-     * used for hand-authored extension OpenAPI fragments.
-     *
-     * @param list<string> $files Absolute paths to extension fragment JSON files
-     */
-    public function generateFromExtensionFiles(array $files): void
-    {
-        foreach ($files as $file) {
-            if (!is_string($file) || !is_file($file)) {
-                continue;
-            }
-            $extName = basename(dirname($file));
-            $this->mergeExtensionDefinition($file, $extName);
-        }
-    }
-
-    /**
-     * Merge extension OpenAPI definition into main documentation
-     *
-     * @param string $filePath Path to extension definition file
-     * @param string $extName Extension name
-     */
-    private function mergeExtensionDefinition(string $filePath, string $extName): void
-    {
-        $this->mergeDefinition($filePath, $extName, 'extension');
-    }
-
-    /**
-     * Generate documentation from main routes
-     *
-     * Finds and processes OpenAPI definition files for main routes.
-     *
-     * @param string $routesPath Path to the routes documentation directory
-     */
-    public function generateFromRoutes(?string $routesPath = null): void
-    {
-        if ($routesPath === null) {
-            $routesPath = $this->getConfig('documentation.paths.route_definitions', '');
-        }
-
-        if (!is_dir($routesPath)) {
-            $this->logger()->warning('Routes documentation directory not found', ['path' => $routesPath]);
-            return;
-        }
-
-        // Process all route documentation files
-        $routeFiles = glob($routesPath . '/*.json');
-        if ($routeFiles === false) {
-            return;
-        }
-
-        foreach ($routeFiles as $routeFile) {
-            $routeName = basename($routeFile, '.json');
-            $this->mergeRouteDefinition($routeFile, $routeName);
-        }
-    }
-
-    /**
-     * Merge an explicit list of route definition fragment files.
-     *
-     * Unlike {@see generateFromRoutes()}, which globs a whole directory and
-     * therefore re-merges fragments left over from previous runs, this method
-     * merges ONLY the files it is given — the fragments produced by the current
-     * generation run — eliminating stale-fragment leakage.
-     *
-     * @param list<string> $files Absolute paths to route fragment JSON files
-     */
-    public function generateFromRouteFiles(array $files): void
-    {
-        foreach ($files as $file) {
-            if (!is_string($file) || !is_file($file)) {
-                continue;
-            }
-            $routeName = basename($file, '.json');
-            $this->mergeRouteDefinition($file, $routeName);
-        }
-    }
-
-    /**
-     * Merge route OpenAPI definition into main documentation
-     *
-     * @param string $filePath Path to route definition file
-     * @param string $routeName Route file name
-     */
-    private function mergeRouteDefinition(string $filePath, string $routeName): void
-    {
-        $this->mergeDefinition($filePath, "Route$routeName", 'route');
     }
 
     /**
@@ -753,67 +537,6 @@ class DocGenerator
     }
 
     /**
-     * Merge OpenAPI definition into main documentation
-     *
-     * Shared method for merging extension and route definitions.
-     *
-     * @param string $filePath Path to definition file
-     * @param string $schemaPrefix Prefix for schema names
-     * @param string $type Definition type for error messages ('extension' or 'route')
-     */
-    private function mergeDefinition(string $filePath, string $schemaPrefix, string $type): void
-    {
-        $jsonContent = file_get_contents($filePath);
-        if ($jsonContent === false || $jsonContent === '') {
-            $this->logger()->warning(
-                'DocGenerator: Could not read definition file',
-                ['type' => $type, 'file' => $filePath]
-            );
-            return;
-        }
-
-        $definition = json_decode($jsonContent, true);
-        if ($definition === null || $definition === false) {
-            $this->logger()->warning(
-                'DocGenerator: Invalid JSON in definition file',
-                ['type' => $type, 'file' => $filePath]
-            );
-            return;
-        }
-
-        // Merge paths
-        if (isset($definition['paths']) && is_array($definition['paths'])) {
-            foreach ($definition['paths'] as $path => $methods) {
-                $this->paths[$path] = $methods;
-            }
-        }
-
-        // Merge schemas
-        if (isset($definition['components']['schemas']) && is_array($definition['components']['schemas'])) {
-            foreach ($definition['components']['schemas'] as $name => $schema) {
-                $this->schemas[$schemaPrefix . $name] = $schema;
-            }
-        }
-
-        // Merge tags
-        if (isset($definition['tags']) && is_array($definition['tags'])) {
-            foreach ($definition['tags'] as $tag) {
-                $this->extensionTags[] = $tag;
-            }
-        }
-
-        // Capture server URL from definition files as fallback
-        if (
-            $this->discoveredServerUrl === null
-            && isset($definition['servers'][0]['url'])
-            && is_string($definition['servers'][0]['url'])
-            && $definition['servers'][0]['url'] !== ''
-        ) {
-            $this->discoveredServerUrl = $definition['servers'][0]['url'];
-        }
-    }
-
-    /**
      * Get complete OpenAPI specification
      *
      * Returns the full OpenAPI/Swagger documentation as JSON string.
@@ -843,9 +566,6 @@ class DocGenerator
         }
         if ($baseUrl === '') {
             $baseUrl = rtrim((string) $this->getConfig('app.urls.base', ''), '/');
-        }
-        if ($baseUrl === '' && $this->discoveredServerUrl !== null) {
-            $baseUrl = $this->discoveredServerUrl;
         }
         if ($baseUrl === '') {
             $baseUrl = '/';
@@ -1347,140 +1067,6 @@ class DocGenerator
      * @param array $definition Table definition data
      */
     /**
-     * @param string $resource
-     * @param string $tableName
-     * @param array<string, mixed> $definition
-     */
-    private function addPathsFromJson(string $resource, string $tableName, array $definition): void
-    {
-        $access = $definition['access']['mode'] ?? 'r';
-        $basePath = "/{$resource}";
-        $this->paths[$basePath] = [];
-
-        // For views (starting with vw_), only add GET method
-        if (str_starts_with($tableName, 'vw_')) {
-            $this->paths[$basePath]['get'] = [
-                // 'tags' => [$resource],
-                'tags' => ["Table - {$resource}"],
-                'summary' => "List {$tableName}",
-                'description' => "View-only endpoint for {$tableName}",
-                'parameters' => [
-                    ...$this->getCommonParameters(),
-                    ...$this->getFilterParameters()
-                ],
-                'responses' => $this->getCommonResponses($tableName)
-            ];
-            return;
-        }
-
-        // Rest of the CRUD operations remain the same
-        if (str_contains($access, 'r')) {
-            $this->paths[$basePath]['get'] = [
-                // 'tags' => [$resource],
-                'tags' => ["Table - {$resource}"],
-                'summary' => "List {$tableName}",
-                'description' => "Retrieve a list of {$tableName} records",
-                'security' => $this->securityFor(['auth']),
-                'parameters' => [
-                    ...$this->getCommonParameters(),
-                    ...$this->getFilterParameters()
-                ],
-                'responses' => $this->getCommonResponses($tableName)
-            ];
-        }
-
-        if (str_contains($access, 'w')) {
-            // POST uses schema without ID
-            $this->paths[$basePath]['post'] = [
-                // 'tags' => [$resource],
-                'tags' => ["Table - {$resource}"],
-                'summary' => "Create new {$tableName}",
-                'description' => "Create a new {$tableName} record",
-                'security' => $this->securityFor(['auth']),
-                'requestBody' => [
-                    'required' => true,
-                    'content' => [
-                        'application/json' => [
-                            'schema' => ['$ref' => "#/components/schemas/{$tableName}"]
-                        ]
-                    ]
-                ],
-                'responses' => [
-                    '201' => [
-                        'description' => 'Record created successfully',
-                        'content' => [
-                            'application/json' => [
-                                'schema' => ['$ref' => "#/components/schemas/{$tableName}Update"]
-                            ]
-                        ]
-                    ],
-                    ...$this->getErrorResponses()
-                ]
-            ];
-
-            // PUT uses schema with ID
-            $this->paths[$basePath . '/{id}']['put'] = [
-                // 'tags' => [$resource],
-                'tags' => ["Table - {$resource}"],
-                'summary' => "Update {$tableName}",
-                'description' => "Update an existing {$tableName} record",
-                'security' => $this->securityFor(['auth']),
-                'parameters' => [
-                    [
-                        'name' => 'id',
-                        'in' => 'path',
-                        'required' => true,
-                        'schema' => ['type' => 'integer']
-                    ],
-                    ...$this->getCommonParameters()
-                ],
-                'requestBody' => [
-                    'required' => true,
-                    'content' => [
-                        'application/json' => [
-                            'schema' => ['$ref' => "#/components/schemas/{$tableName}Update"]
-                        ]
-                    ]
-                ],
-                'responses' => [
-                    '200' => [
-                        'description' => 'Record updated successfully',
-                        'content' => [
-                            'application/json' => [
-                                'schema' => ['$ref' => "#/components/schemas/{$tableName}"]
-                            ]
-                        ]
-                    ],
-                    ...$this->getErrorResponses()
-                ]
-            ];
-
-            $this->paths[$basePath . '/{id}']['delete'] = [
-                // 'tags' => [$resource],
-                'tags' => ["Table - {$resource}"],
-                'summary' => "Delete {$tableName}",
-                'description' => "Delete a {$tableName} record",
-                'security' => $this->securityFor(['auth']),
-                'parameters' => [
-                    [
-                        'name' => 'id',
-                        'in' => 'path',
-                        'required' => true,
-                        'schema' => ['type' => 'integer']
-                    ],
-                    ...$this->getCommonParameters()
-                ],
-                'responses' => [
-                    '200' => [
-                        'description' => 'Record deleted successfully'
-                    ],
-                    ...$this->getErrorResponses()
-                ]
-            ];
-        }
-    }
-
-    /**
      * Add paths from custom API definition
      *
      * Generates endpoint documentation for custom API endpoints.
@@ -1574,96 +1160,6 @@ class DocGenerator
                 'content' => $content
             ],
             'responses' => $responses
-        ];
-    }
-
-    /**
-     * Process table fields
-     *
-     * Validates and processes field definitions from table configuration.
-     *
-     * @param array<string, mixed> $definition Table definition
-     * @return array<string, mixed> Processed fields
-     */
-    private function processFields(array $definition): array
-    {
-        // Log the full definition for debugging
-        // error_log("Processing definition: " . json_encode($definition, JSON_PRETTY_PRINT));
-
-        if (!isset($definition['table']) || !isset($definition['fields'])) {
-            $tableName = $definition['name'] ?? 'unknown';
-            // error_log("Table structure missing for: $tableName");
-            return [];
-        }
-
-        // Verify fields is an array
-        if (!is_array($definition['fields'])) {
-            $tableName = $definition['name'] ?? 'unknown';
-            $this->logger()->warning('Fields is not an array for table', ['table' => $tableName]);
-            return [];
-        }
-
-        return $definition['fields'];
-    }
-
-    /**
-     * Add schema from table definition
-     *
-     * Creates OpenAPI schemas for table data structures.
-     *
-     * @param string $tableName Database table name
-     * @param array<string, mixed> $definition Table definition data
-     */
-    private function addSchemaFromJson(string $tableName, array $definition): void
-    {
-        $properties = [];
-        $required = [];
-
-        $fields = $this->processFields($definition['table'] ?? []);
-        if (count($fields) === 0) {
-            // Handle missing or empty fields gracefully
-            return;
-        }
-
-        foreach ($fields as $field) {
-            $fieldName = $field['name'];
-            $apiField = $field['api_field'] ?? $fieldName;
-
-            // Skip ID and UUID fields for POST schema
-            if (strtolower($fieldName) === 'id' || strtolower($fieldName) === 'uuid') {
-                continue;
-            }
-            $fieldType = $field['type'] ?? '';
-            $properties[$apiField] = [
-                'type' => $this->inferTypeFromJson($fieldType),
-                'description' => $field['description'] ?? $fieldName
-            ];
-
-            $nullable = $field['nullable'] ?? true;
-            if ($nullable !== true) {
-                $required[] = $apiField;
-            }
-        }
-
-        $this->schemas[$tableName] = [
-            'type' => 'object',
-            'properties' => $properties
-        ];
-
-        if (count($required) > 0) {
-            $this->schemas[$tableName]['required'] = $required;
-        }
-
-        // Create separate schema for PUT/PATCH that includes ID
-        $this->schemas[$tableName . 'Update'] = [
-            'type' => 'object',
-            'properties' => array_merge(
-                [
-                    'id' => ['type' => 'string', 'format' => 'uuid'],
-                    'uuid' => ['type' => 'string', 'format' => 'uuid']
-                ],
-                $properties
-            )
         ];
     }
 
@@ -1771,60 +1267,6 @@ class DocGenerator
             return 'boolean';
         }
         return 'string';
-    }
-
-    /**
-     * Get common API parameters
-     *
-     * Returns standard parameters used across endpoints.
-     *
-     * @return array<int, array<string, mixed>> Common parameters definition
-     */
-    private function getCommonParameters(): array
-    {
-        return [
-            [
-                'name' => 'fields',
-                'in' => 'query',
-                'description' => 'Comma-separated list of fields to return',
-                'schema' => ['type' => 'string']
-            ]
-        ];
-    }
-
-    /**
-     * Get filter parameters
-     *
-     * Returns standard filtering and pagination parameters.
-     *
-     * @return array<int, array<string, mixed>> Filter parameters definition
-     */
-    private function getFilterParameters(): array
-    {
-        return [
-            [
-                'name' => 'filter',
-                'in' => 'query',
-                'description' => 'Filter criteria',
-                'schema' => ['type' => 'string']
-            ],
-            [
-                'name' => 'orderby',
-                'in' => 'query',
-                'description' => 'Sort order (field:direction)',
-                'schema' => ['type' => 'string']
-            ],
-            [
-                'name' => 'limit',
-                'in' => 'query',
-                'schema' => ['type' => 'integer', 'default' => 20]
-            ],
-            [
-                'name' => 'offset',
-                'in' => 'query',
-                'schema' => ['type' => 'integer', 'default' => 0]
-            ]
-        ];
     }
 
     /**
@@ -2461,12 +1903,9 @@ class DocGenerator
             }
         }
 
-        // Merge extension tags with auto-generated tags
-        $allTags = array_merge($tags, $this->extensionTags);
-
         // Sort tags alphabetically by name
-        usort($allTags, fn($a, $b) => strcasecmp($a['name'], $b['name']));
+        usort($tags, fn($a, $b) => strcasecmp($a['name'], $b['name']));
 
-        return $allTags;
+        return $tags;
     }
 }

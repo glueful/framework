@@ -18,8 +18,6 @@ final class ControllerProvider extends BaseServiceProvider
         // Register common controllers; most have no deps or are autowirable
         $defs[\Glueful\Controllers\AuthController::class] =
             $this->autowire(\Glueful\Controllers\AuthController::class);
-        $defs[\Glueful\Controllers\ConfigController::class] =
-            $this->autowire(\Glueful\Controllers\ConfigController::class);
         $defs[\Glueful\Controllers\ResourceController::class] =
             $this->autowire(\Glueful\Controllers\ResourceController::class);
         $defs[\Glueful\Controllers\MetricsController::class] =
