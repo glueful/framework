@@ -8,9 +8,17 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.105.1] - 2026-12-05 — Aspidiske
+
+Internal refactor of the OpenAPI reflect generator; no behaviour change.
+
 ### Changed
 
 - **`RouteReflectionDocGenerator` split into focused builders.** The 1,600-line class now assembles each operation and delegates parameters to `ParameterDocBuilder`, request bodies to `RequestBodyDocBuilder`, responses to `ResponseDocBuilder`, and handler reflection to `HandlerReflector` (all `@internal`). No behaviour change: the generated OpenAPI paths are byte-identical.
+
+### Upgrade Notes
+
+- None. No public API, configuration or schema changes; generated OpenAPI output is unchanged.
 
 ## [1.105.0] - 2026-12-05 — Aspidiske
 
