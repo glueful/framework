@@ -79,6 +79,9 @@ abstract class TestCase extends PHPUnitTestCase
      */
     protected function createApplication(): \Glueful\Application
     {
+        // One app per test: start from clean process-wide registries, not the last test's.
+        Framework::resetStatics();
+
         $framework = Framework::create($this->getBasePath())
             ->withEnvironment('testing');
 

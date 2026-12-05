@@ -16,6 +16,8 @@ use Glueful\Container\RebindableContainer;
 use Glueful\Container\Definition\FactoryDefinition;
 use Glueful\Container\Definition\ValueDefinition;
 use Glueful\Routing\RouteManifest;
+use Glueful\Database\Execution\QueryExecutor;
+use Glueful\Extensions\ServiceProvider;
 use Glueful\Cache\CacheTaggingService;
 use Glueful\Cache\CacheInvalidationService;
 use Glueful\Database\Connection;
@@ -60,6 +62,9 @@ class Framework
     private bool $strictMode = true;
     private ?LazyInitializer $lazyInitializer = null;
 
+    /** Whether a Framework has booted in this process (a later boot starts from clean statics). */
+    private static bool $processBooted = false;
+
     public function __construct(string $basePath)
     {
         $this->basePath = rtrim($basePath, '/');
@@ -67,6 +72,39 @@ class Framework
         // env(), not $_ENV alone: the real process environment (a CI job's or a container's
         // exported APP_ENV) is invisible in $_ENV under PHP's default variables_order.
         $this->environment = (string) env('APP_ENV', 'production');
+    }
+
+    /**
+     * Clear the process-wide state a boot fills, so the next boot starts clean.
+     *
+     * For a process that is done with its current app and boots a new one (a test harness
+     * booting one app per test). Extensions register query hooks, interceptors and execution
+     * wrappers in static registries bound to their boot's services; without this, every boot
+     * adds another set alongside the earlier ones. Do not call it while an earlier app is still
+     * in use: that app would lose its extensions' hooks.
+     */
+    public static function resetStatics(): void
+    {
+        self::resetRouteLoading();
+        Connection::clearTableHooks();
+        Connection::clearInsertHooks();
+        QueryExecutor::clearQueryInterceptors();
+        QueryExecutor::clearExecutionWrappers();
+        ContainerFactory::clearFailedProviders();
+        RequestUserContext::resetRequestState();
+        RequestId::reset();
+        DevelopmentQueryMonitor::reset();
+        FieldSelectionMetrics::resetShared();
+    }
+
+    /**
+     * Let the next boot load route files again: the route manifest and each extension's
+     * routes file are latched once per process, so a second boot's router got no routes.
+     */
+    private static function resetRouteLoading(): void
+    {
+        RouteManifest::reset();
+        ServiceProvider::resetLoadedRoutes();
     }
 
     /**
@@ -111,6 +149,15 @@ class Framework
             }
             return $this->application;
         }
+
+        // A second boot in one process (test suites, an app rebooting with other config) builds a
+        // new router, which needs the route files loaded again: they are latched once per process.
+        // Query hooks are left alone here, since an earlier app may still be in use; call
+        // resetStatics() when it is not.
+        if (self::$processBooted) {
+            self::resetRouteLoading();
+        }
+        self::$processBooted = true;
 
         $profiler = new BootProfiler();
 
