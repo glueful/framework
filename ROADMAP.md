@@ -23,6 +23,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.105.0 — Aspidiske (Released 2026-12-05)
+- **Dead code removed** — the never-routed `ConfigController`; `DocGenerator`'s old JSON-definition pipeline, which
+  read config keys removed earlier (`OpenApiGenerator` is unchanged); the `CSRFMiddleware` and
+  `AdminPermissionMiddleware` static factories, which built instances with no cache or container and could not
+  work; and `LogManager::logApiRequest()`, superseded by `RequestResponseLoggingMiddleware`.
+- Notes: minor (public methods removed); no configuration or schema changes.
+
 ### 1.104.1 — Ascella (Released 2026-12-05)
 - **`FormRequest::messages()` reach the client** — the exception handler rendered raw errors; custom messages are
   now applied by exact `field.rule`, then `field`, instead of searching the default message text.

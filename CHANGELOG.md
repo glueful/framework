@@ -8,6 +8,22 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.105.0] - 2026-12-05 — Aspidiske
+
+Dead-code removal: unreachable, broken or superseded APIs.
+
+### Removed
+
+- **`Glueful\Controllers\ConfigController`.** It was registered in the container but no route ever pointed at it, so its config-file read/write endpoints were unreachable. An app that routed to it itself should stop: it wrote to config files on disk.
+- **`DocGenerator`'s old JSON-definition pipeline**: `generateFromJson()`, `generateFromRoutes()`, `generateFromRouteFiles()`, `generateFromExtensions()`, `generateFromExtensionFiles()` and `addRouteWithFieldsAttribute()`, with their private helpers. They read `documentation.paths.route_definitions` / `extension_definitions`, keys removed in an earlier release, and nothing called them; the OpenAPI spec comes from `OpenApiGenerator` (route reflection, resource routes and `docs/json-definitions/*.json` fragments), which is unchanged.
+- **`CSRFMiddleware::withApiExemptions()`, `forSpa()` and `forApi()`.** They built the middleware with no cache, so the tokens they issued were never stored and never validated; `withApiExemptions()` also exempted stale `api/auth/*` paths. Use the `csrf` middleware alias, `CSRFMiddleware::forContext()` or `fromConfig()`.
+- **`AdminPermissionMiddleware::superuser()`, `systemAdmin()`, `userAdmin()`, `contentAdmin()` and `readOnly()`.** They built the middleware with no container or application context, so it had no permission manager or user provider to check against. Use the `admin` route middleware alias, which resolves it from the container.
+- **`LogManager::logApiRequest()`**, with the `formatExecutionTime()`, `getClientIp()`, `getRequestBody()`, `getAuthInfo()` and `isJson()` helpers only it used. Nothing called it; request logging is done by `RequestResponseLoggingMiddleware` and the API metrics pipeline.
+
+### Upgrade Notes
+
+- No configuration or schema changes. Code calling a removed method fails with an undefined-method error; each entry above names the replacement.
+
 ## [1.104.1] - 2026-12-05 — Ascella
 
 FormRequest custom messages reach the client.

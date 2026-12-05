@@ -1148,66 +1148,6 @@ class CSRFMiddleware implements RouteMiddleware
     }
 
     /**
-     * Create middleware with common API routes exempted
-     *
-     * @param array<string> $additionalExemptions Additional routes to exempt
-     * @return self Configured CSRF middleware
-     */
-    public static function withApiExemptions(array $additionalExemptions = []): self
-    {
-        $defaultExemptions = [
-            'api/auth/login',
-            'api/auth/register',
-            'api/auth/forgot-password',
-            'api/auth/reset-password',
-            'api/auth/refresh',
-            'api/auth/logout',
-            'api/webhooks/*',
-            'api/public/*',
-            'api/health',
-            'api/status'
-        ];
-
-        return new self(
-            exemptRoutes: array_merge($defaultExemptions, $additionalExemptions)
-        );
-    }
-
-    /**
-     * Create middleware for SPA applications
-     *
-     * @param array<string> $exemptRoutes Routes to exempt
-     * @return self Configured CSRF middleware
-     */
-    public static function forSpa(array $exemptRoutes = []): self
-    {
-        return new self(
-            exemptRoutes: $exemptRoutes,
-            useDoubleSubmit: true,
-            validateOrigin: true,
-            autoRotateTokens: false,
-            useStatelessTokens: false
-        );
-    }
-
-    /**
-     * Create middleware for API-only applications
-     *
-     * @param array<string> $exemptRoutes Routes to exempt
-     * @return self Configured CSRF middleware
-     */
-    public static function forApi(array $exemptRoutes = []): self
-    {
-        return new self(
-            exemptRoutes: $exemptRoutes,
-            useDoubleSubmit: false,
-            validateOrigin: true,
-            autoRotateTokens: true,
-            useStatelessTokens: true
-        );
-    }
-
-    /**
      * Get the current CSRF token as HTML hidden input
      *
      * @param Request $request The HTTP request

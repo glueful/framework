@@ -608,23 +608,6 @@ class LogManager implements LoggerInterface, LogManagerInterface
     }
 
     /**
-     * Format execution time in appropriate units
-     *
-     * @param float $time Time in milliseconds
-     * @return string Formatted time with units
-     */
-    protected function formatExecutionTime(float $time): string
-    {
-        if ($time < 1.0) {
-            return number_format($time * 1000, 2) . ' μs'; // microseconds
-        } elseif ($time < 1000) {
-            return number_format($time, 2) . ' ms'; // milliseconds
-        } else {
-            return number_format($time / 1000, 2) . ' s'; // seconds
-        }
-    }
-
-    /**
      * Get recent logs from in-memory buffer
      *
      * @return array<int, array{level: string, message: string, context: array<string, mixed>, timestamp: string}>
@@ -918,94 +901,6 @@ class LogManager implements LoggerInterface, LogManagerInterface
     }
 
     /**
-     * Log detailed API request information
-     *
-     * Captures comprehensive request/response data including:
-     * - Request method, URL, headers
-     * - Response status
-     * - Execution time
-     * - Client information
-     * - Authentication details
-     * - Error information if present
-     *
-     * @param mixed $request Request object
-     * @param mixed $response Response object
-     * @param \Throwable|null $error Optional error object
-     * @param float|null $startTime Optional request start time for execution timing
-     * @return void
-     */
-    public function logApiRequest($request, $response, $error = null, $startTime = null): void
-    {
-        $endTime = microtime(true);
-        // Calculate execution time in ms
-        $execTime = $startTime !== null ? round(($endTime - $startTime) * 1000, 2) : null;
-
-        // Handle objects with methods or closures
-        $method = 'UNKNOWN';
-        $url = 'UNKNOWN';
-        $status = null;
-
-        if (is_object($request)) {
-            // Handle both method_exists and property_exists with closure
-            if (method_exists($request, 'getMethod')) {
-                $method = $request->getMethod();
-            } elseif (property_exists($request, 'getMethod') && is_callable($request->getMethod)) {
-                $method = call_user_func($request->getMethod);
-            }
-
-            if (method_exists($request, 'getUri')) {
-                $url = (string)$request->getUri();
-            } elseif (property_exists($request, 'getUri') && is_callable($request->getUri)) {
-                $url = call_user_func($request->getUri);
-            }
-        }
-
-        if (is_object($response)) {
-            if (method_exists($response, 'getStatusCode')) {
-                $status = $response->getStatusCode();
-            }
-        }
-
-        $context = [
-            "type"       => "api_request",
-            "method"     => $method,
-            "url"        => $url,
-            "status"     => $status,
-            "referer"    => $_SERVER['HTTP_REFERER'] ?? null,
-            "remote_ip"  => $_SERVER['REMOTE_ADDR'] ?? null,
-            "user_agent" => $_SERVER['HTTP_USER_AGENT'] ?? null,
-            "user_ip"    => $this->getClientIp(),
-            "execution_time" => $execTime
-        ];
-
-        // Add request body if available and not too large
-        $requestBody = $this->getRequestBody($request);
-        if ($requestBody !== null) {
-            $context['request_body'] = $requestBody;
-        }
-
-        // Add auth info
-        $authInfo = $this->getAuthInfo();
-        if ($authInfo !== null) {
-            $context['auth'] = $authInfo;
-        }
-
-        // Add error details if present
-        if ($error !== null) {
-            $context['error'] = [
-                'message' => $error->getMessage(),
-                'code'    => $error->getCode(),
-                'file'    => $error->getFile(),
-                'line'    => $error->getLine(),
-            ];
-
-            $this->error("API request failed", $context);
-        } else {
-            $this->info("API request logged", $context);
-        }
-    }
-
-    /**
      * Format bytes to human-readable format
      *
      * @param int $bytes Number of bytes
@@ -1052,53 +947,6 @@ class LogManager implements LoggerInterface, LogManagerInterface
     }
 
     /**
-     * Get client IP address with proxy support
-     *
-     * @return string|null Client IP address
-     */
-    private function getClientIp(): ?string
-    {
-        if (isset($_SERVER['HTTP_CLIENT_IP']) && $_SERVER['HTTP_CLIENT_IP'] !== '') {
-            return $_SERVER['HTTP_CLIENT_IP'];
-        }
-
-        if (isset($_SERVER['HTTP_X_FORWARDED_FOR']) && $_SERVER['HTTP_X_FORWARDED_FOR'] !== '') {
-            $ipList = explode(',', $_SERVER['HTTP_X_FORWARDED_FOR']);
-            return trim($ipList[0]);
-        }
-
-        return $_SERVER['REMOTE_ADDR'] ?? null;
-    }
-
-    /**
-     * Get the request body from a request object
-     *
-     * @param mixed $request Request object
-     * @return mixed Request body or null if not available
-     */
-    private function getRequestBody($request)
-    {
-        if (!method_exists($request, 'getBody')) {
-            return null;
-        }
-
-        $body = (string)$request->getBody();
-
-        // Check if JSON and parse if possible
-        if ($this->isJson($body)) {
-            $parsedBody = json_decode($body, true);
-            return $this->sanitizeContext($parsedBody);
-        }
-
-        // Limit the size of request body in logs
-        if (strlen($body) > 1000) {
-            return substr($body, 0, 1000) . '... [truncated]';
-        }
-
-        return $body;
-    }
-
-    /**
      * Create a rotating file handler for the levels $level to $maxLevel (no upper bound when null),
      * and remember it so configureRotation() can replace it.
      *
@@ -1123,47 +971,6 @@ class LogManager implements LoggerInterface, LogManagerInterface
         ];
 
         return $pushed;
-    }
-
-    /**
-     * Check if a string is valid JSON
-     *
-     * @param string $string String to check
-     * @return bool True if valid JSON
-     */
-    private function isJson(string $string): bool
-    {
-        json_decode($string);
-        return (json_last_error() === JSON_ERROR_NONE);
-    }
-
-    /**
-     * Get authentication information
-     *
-     * @return array<string, mixed>|null Authentication details
-     */
-    private function getAuthInfo(): ?array
-    {
-        // This is a placeholder - implement based on your auth system
-        // Example with JWT tokens or session auth
-
-        $authInfo = [];
-
-        // If using JWT
-        $token = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
-        if (is_string($token) && $token !== '') {
-            $authInfo['auth_type'] = 'bearer';
-            // Don't include actual token in logs
-            $authInfo['token_present'] = true;
-        }
-
-        // If using session auth
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $authInfo['session_id'] = session_id();
-            $authInfo['auth_type'] = 'session';
-        }
-
-        return $authInfo === [] ? null : $authInfo;
     }
 
     /**
