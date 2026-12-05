@@ -137,7 +137,7 @@ class Handler implements ExceptionHandlerInterface
         BusinessLogicException::class => 'api',
         HttpClientException::class => 'http_client',
         \Glueful\Permissions\Exceptions\PermissionException::class => 'permissions',
-        \Glueful\Permissions\Exceptions\UnauthorizedException::class => 'auth',
+        PermissionUnauthorizedException::class => 'auth',
         \Glueful\Permissions\Exceptions\ProviderNotFoundException::class => 'permissions',
     ];
 
@@ -571,7 +571,8 @@ class Handler implements ExceptionHandlerInterface
         return new Response([
             'success' => false,
             'message' => $e->getMessage(),
-            'errors' => $e->errors(),
+            // With any custom messages the exception was given applied.
+            'errors' => $e->toArray()['errors'],
         ], 422);
     }
 

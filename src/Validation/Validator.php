@@ -20,6 +20,9 @@ final class Validator implements ValidatorInterface
     /** @var array<string, mixed> */
     private array $filtered = [];
 
+    /** @var array<string, list<Rule>> The rule behind each error, in the order of the errors */
+    private array $failedRules = [];
+
     /**
      * @param array<string, Rule[]> $rules
      * @param ApplicationContext|null $context Used to resolve the database Connection (lazily, only
@@ -40,6 +43,7 @@ final class Validator implements ValidatorInterface
     public function validate(array $data): array
     {
         $errors = [];
+        $this->failedRules = [];
         foreach ($this->rules as $field => $rules) {
             // `sometimes`: an absent field skips its whole rule chain.
             if ($this->skippedBySometimes((string) $field, $rules, $data)) {
@@ -71,11 +75,24 @@ final class Validator implements ValidatorInterface
                 $msg = $rule->validate($value, $ruleContext);
                 if ($msg !== null) {
                     $errors[$field][] = $msg;
+                    $this->failedRules[$field][] = $rule;
                 }
             }
             $this->filtered[$field] = $value;
         }
         return $errors;
+    }
+
+    /**
+     * The rule that produced each error of the last validate(), per field and in the same
+     * order as the error messages.
+     *
+     * @internal Used by FormRequest to match custom messages; not part of the public API.
+     * @return array<string, list<Rule>>
+     */
+    public function failedRules(): array
+    {
+        return $this->failedRules;
     }
 
     /**

@@ -27,6 +27,9 @@ class RuleParser
 
     private ?RuleRegistry $registry;
 
+    /** @var \WeakMap<Rule, string>|null The name each parsed rule was written as ("required", "max") */
+    private ?\WeakMap $names = null;
+
     public function __construct(?ApplicationContext $context = null, ?RuleRegistry $registry = null)
     {
         $this->context = $context;
@@ -225,15 +228,31 @@ class RuleParser
 
         // Check custom rules first
         if (isset($this->customRules[$ruleName])) {
-            return $this->createCustomRule($this->customRules[$ruleName], $parameters);
-        }
-
-        if (!isset($this->ruleMap[$ruleName])) {
+            $parsed = $this->createCustomRule($this->customRules[$ruleName], $parameters);
+        } elseif (!isset($this->ruleMap[$ruleName])) {
             // Check for app-defined rules
-            return $this->resolveCustomRule($ruleName, $parameters);
+            $parsed = $this->resolveCustomRule($ruleName, $parameters);
+        } else {
+            $parsed = $this->createRule($ruleName, $parameters);
         }
 
-        return $this->createRule($ruleName, $parameters);
+        if ($parsed !== null) {
+            $this->names ??= new \WeakMap();
+            $this->names[$parsed] = $ruleName;
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * The name a rule parsed by this parser was written as ("required" for "required",
+     * "max" for "max:255"), or null for a rule object it did not parse.
+     *
+     * @internal Used by FormRequest to match custom messages; not part of the public API.
+     */
+    public function nameOf(Rule $rule): ?string
+    {
+        return $this->names[$rule] ?? null;
     }
 
     /**

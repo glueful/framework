@@ -109,16 +109,6 @@ abstract class FormRequest
     }
 
     /**
-     * Get custom attribute names for validation errors
-     *
-     * @return array<string, string>
-     */
-    public function attributes(): array
-    {
-        return [];
-    }
-
-    /**
      * Prepare the data for validation
      *
      * Override this method to modify request data before validation.
@@ -148,7 +138,36 @@ abstract class FormRequest
      */
     protected function failedValidation(array $errors): void
     {
-        throw new ValidationException($errors, $this->messages());
+        // messages() is already applied to $errors (see withCustomMessages()).
+        throw new ValidationException($errors);
+    }
+
+    /**
+     * Replace each error with the messages() entry for its field and rule ("email.required"),
+     * or failing that for its field ("email").
+     *
+     * @param array<string, array<string>> $errors
+     * @param array<string, list<Rule>> $failedRules
+     * @return array<string, array<string>>
+     */
+    private function withCustomMessages(array $errors, array $failedRules): array
+    {
+        $messages = $this->messages();
+        if ($messages === []) {
+            return $errors;
+        }
+
+        foreach ($errors as $field => $fieldErrors) {
+            foreach ($fieldErrors as $i => $error) {
+                $rule = $failedRules[$field][$i] ?? null;
+                $name = $rule !== null ? $this->ruleParser?->nameOf($rule) : null;
+                $errors[$field][$i] = ($name !== null ? $messages["{$field}.{$name}"] ?? null : null)
+                    ?? $messages[$field]
+                    ?? $error;
+            }
+        }
+
+        return $errors;
     }
 
     /**
@@ -185,7 +204,7 @@ abstract class FormRequest
         $errors = $validator->validate($this->all());
 
         if ($errors !== []) {
-            $this->failedValidation($errors);
+            $this->failedValidation($this->withCustomMessages($errors, $validator->failedRules()));
         }
 
         $this->validated = $validator->filtered();
