@@ -6,6 +6,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Cache\CacheStore;
 use Glueful\Database\Connection;
 use Glueful\Helpers\CacheHelper;
+use Glueful\Logging\FrameworkLogger;
 
 /**
  * Health Service
@@ -129,22 +130,11 @@ class HealthService
                     'driver' => $this->connection->getDriverName(),
                     'database' => $this->getCurrentDatabaseName(),
                     'suggestion' => 'Run: php glueful migrate:run',
-                    // Debug: show what env values are being read
-                    '_debug_env' => [
-                        'DB_DRIVER' => env('DB_DRIVER'),
-                        'DB_PGSQL_DATABASE' => env('DB_PGSQL_DATABASE'),
-                        'DB_PGSQL_HOST' => env('DB_PGSQL_HOST'),
-                        'base_path' => $this->context?->getBasePath(),
-                    ],
-                    '_debug_config' => [
-                        'engine' => $this->getConfig('database.engine'),
-                        'pgsql_db' => $this->getConfig('database.pgsql.db'),
-                    ],
                 ];
             } else {
                 $result = [
                     'status' => 'error',
-                    'message' => 'Database connection failed: ' . $msg,
+                    'message' => $this->failureMessage('Database connection failed', $e),
                     'type' => 'connection_error'
                 ];
             }
@@ -167,7 +157,7 @@ class HealthService
             } else {
                 $result = [
                     'status' => 'error',
-                    'message' => 'Database error: ' . $msg,
+                    'message' => $this->failureMessage('Database error', $e),
                     'type' => 'query_error'
                 ];
             }
@@ -226,7 +216,7 @@ class HealthService
         } catch (\Exception $e) {
             return [
                 'status' => 'error',
-                'message' => 'Cache error: ' . $e->getMessage()
+                'message' => $this->failureMessage('Cache error', $e)
             ];
         }
     }
@@ -378,6 +368,21 @@ class HealthService
         }
 
         return config($this->context, $key, $default);
+    }
+
+    /**
+     * A check's failure message. Health endpoints are public, and exception text can name
+     * hosts, users or paths, so it is shown only with app.debug on; otherwise it is logged.
+     */
+    private function failureMessage(string $summary, \Throwable $e): string
+    {
+        if ((bool) $this->getConfig('app.debug', false)) {
+            return $summary . ': ' . $e->getMessage();
+        }
+
+        FrameworkLogger::for($this->context)->error('[Health] ' . $summary, ['exception' => $e]);
+
+        return $summary;
     }
 
     /**

@@ -10,6 +10,7 @@ use Glueful\Auth\UserIdentity;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Permissions\Middleware\GateAttributeMiddleware;
 use Glueful\Permissions\PermissionManager;
+use Glueful\Routing\Internal\HandlerInvoker;
 use Glueful\Routing\Router;
 use Glueful\Routing\RouteCache;
 use Psr\Container\ContainerInterface;
@@ -77,11 +78,31 @@ class RouterTest extends TestCase
             }
         };
 
-        $method = new \ReflectionMethod($this->router, 'getReflection');
+        $invoker = new HandlerInvoker($this->container);
+        $method = new \ReflectionMethod($invoker, 'getReflection');
         $method->setAccessible(true);
-        $reflection = $method->invoke($this->router, [$controller, 'show']);
+        $reflection = $method->invoke($invoker, [$controller, 'show']);
 
         $this->assertInstanceOf(\ReflectionMethod::class, $reflection);
+    }
+
+    /**
+     * An [$instance, 'method'] handler dispatches to that instance; it used to be passed to
+     * the container as a class name and threw a TypeError.
+     */
+    public function testDispatchesAnObjectHandler(): void
+    {
+        $controller = new class {
+            public function show(): string
+            {
+                return 'ok';
+            }
+        };
+        $this->router->get('/object-handler', [$controller, 'show']);
+
+        $response = $this->router->dispatch(Request::create('/object-handler'));
+
+        $this->assertSame('ok', $response->getContent());
     }
 
     /**
