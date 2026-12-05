@@ -23,6 +23,18 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.102.0 — Arkab (Released 2026-12-05)
+- **Security: long-running workers no longer attach the first request's user to later requests.**
+  `AuthMiddleware` keeps enriched `auth.*` attributes only when they match the user this request
+  authenticated as; `RequestUserContext` resets in place between requests; shared controllers are
+  pointed at the current request (and the verified `auth.user`) before each action.
+- **Request-lifecycle resets run in production** (any `RebindableContainer`, not just the dev container)
+  and at request start as well as end.
+- **`request_id()` is per request** (`Glueful\Http\RequestId`); dev query monitor and field-selection
+  metrics clear at request start.
+- Release history before 1.80.0 archived under `docs/archive/`; 62 skip-only placeholder tests removed.
+- Notes: minor (security); upgrade promptly under `APP_LONG_RUNNING`.
+
 ### 1.101.0 — Anser (Released 2026-12-04)
 - **`FieldSelector` injected without the `field_selection` middleware honours `api.field_selection`**
   (strict/maxDepth/maxFields/maxItems) instead of hardcoded limits.

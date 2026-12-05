@@ -8,6 +8,29 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.102.0] - 2026-12-05 — Arkab
+
+Request isolation for long-running workers.
+
+### Upgrade Notes
+
+- Upgrade promptly if you run under a long-running worker (`APP_LONG_RUNNING`: RoadRunner, Swoole, FrankenPHP): before this release a worker could authorize a request as the first user it served. PHP-FPM deployments are not exposed but should still upgrade.
+- `request_id()` now changes per request in a worker. Code that relied on it staying constant across requests in one process should keep its own id.
+- The request-lifecycle resets now also run in production and at the start of each request. A custom `onBeginRequest`/`onEndRequest` hook still runs; nothing to change.
+
+### Security
+
+- **Long-running workers attached the first request's user to later requests.** Under `APP_LONG_RUNNING` (RoadRunner, Swoole, FrankenPHP) one process serves many requests, but `RequestUserContext` computed its request id once per process and was never reset, so after the first authenticated request it kept that user, token and permissions. `AuthMiddleware`'s enrichment step then set `auth.user` (with that user's roles and permissions) on every later request, and permission gates and `#[RequireScope]` authorized the new caller as the first user. PHP-FPM and other one-request-per-process setups were not affected. Fixed in three layers:
+  - `AuthMiddleware` keeps the enriched `auth.user`, `auth.user.uuid`, `auth.roles`, `jwt.claims` and `tenant.id` only when they describe the user this request authenticated as; otherwise it restores what was there and builds `auth.user` from the authenticated user.
+  - `RequestUserContext` is reset in place between requests (new `RequestUserContext::resetRequestState()`; `cleanup()` now calls it), at the start and the end of every request.
+  - Controllers extending `BaseController` are shared services, so the request, user and token their constructor captured belonged to the first request. The router now points them at the current request before each action (`BaseController::useRequest()`, internal), and on an authenticated route `$currentUser` is the `auth.user` the auth middleware verified from that request.
+
+### Fixed
+
+- **Per-request resets never ran in production.** The request-lifecycle hooks (session and token caches, the authentication guard, `RequestContext`) were registered only when the container was the development `Container` class. Production builds a compiled container, so in a long-running production worker none of them ran. They are now registered for any `RebindableContainer`, and also run at the start of each request, which covers callers that `handle()` without `terminate()`.
+- **`request_id()` returned the same id for every request a worker served**, so logs, traces, metrics and response envelopes from different requests shared one id. It is now generated per request (`Glueful\Http\RequestId`) and cleared between requests.
+- In development, the query monitor and field-selection metrics accumulated across requests in a worker (totals reported as one request's, false N+1 warnings, unbounded memory). They are now cleared at the start of each request.
+
 ### Internal
 
 - Release history before 1.80.0 moved verbatim from `CHANGELOG.md` and `ROADMAP.md` to `docs/archive/CHANGELOG-1.0-1.79.md` and `docs/archive/ROADMAP-1.0-1.79.md`. The root files keep 1.80.0 onward and link to the archives.

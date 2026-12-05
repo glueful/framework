@@ -13,15 +13,15 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.101.0';
+    public const VERSION = '1.102.0';
 
 
     /** Release code name */
-    public const NAME = 'Anser';
+    public const NAME = 'Arkab';
 
 
     /** Release date */
-    public const RELEASE_DATE = '2026-12-04';
+    public const RELEASE_DATE = '2026-12-05';
 
     /** Minimum required PHP version */
     public const MIN_PHP_VERSION = '8.3.0';
