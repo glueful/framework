@@ -8,10 +8,20 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.106.0] - 2026-12-06 — Atik
+
+Binding providers can refuse an id; the webhook management routes get a route switch.
+
 ### Added
 
 - **Binding providers can refuse an id: `Glueful\Bindings\Contracts\ValidatesBindingTargets`.** Creating a bound webhook subscription or API key only checked that some provider was enforcing the binding's type, so any id of that type was accepted, including an owner that doesn't exist or is inactive. A provider can now also implement `ValidatesBindingTargets::accepts(ApplicationContext, Binding): bool`, and the new `BindingRegistry::accepts()` combines it with `enforcing()`. `Webhook::subscribe()` and `ApiKeyService::create()` both call it, so the framework's `/webhooks/subscriptions` route, an application's own routes and the `apikey:create` command are all refused the same way: `BindingRefusedException`, which the webhook route returns as `422` with the reason. Providers that don't implement the interface accept any id, as before.
 - **Route switch for the webhook management routes: `api.webhooks.routes.enabled`** (`WEBHOOKS_ROUTES_ENABLED`, default on). Applications that manage webhooks through their own endpoints, or not at all, can turn off `/webhooks/subscriptions` and `/webhooks/deliveries`. Before this they couldn't: registering the same route again fails a fresh boot. Dispatching and delivery are unaffected. Like the other framework switches, a change rebuilds the cached route table on the next boot.
+
+### Upgrade Notes
+
+- Nothing changes until a binding provider implements `ValidatesBindingTargets`; existing providers accept any id, as before.
+- Code that caught `BindingRefusedException` from `Webhook::subscribe()` or `ApiKeyService::create()` may now also see it for an id the provider refuses. The webhook create route's `422` body now carries the refusal reason instead of a fixed message.
+- Apps with their own copy of `config/api.php` can add `'routes' => ['enabled' => env('WEBHOOKS_ROUTES_ENABLED', true)]` under `webhooks`; without it the switch uses its default (on).
 
 ## [1.105.6] - 2026-12-05 — Aspidiske
 

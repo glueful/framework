@@ -23,6 +23,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.106.0 — Atik (Released 2026-12-06)
+- **Binding providers can refuse an id** — optional `ValidatesBindingTargets` contract + `BindingRegistry::accepts()`;
+  `Webhook::subscribe()` and `ApiKeyService::create()` refuse an id the provider rejects (unknown or inactive owner),
+  for every caller: framework routes, app routes, CLI.
+- **Route switch for webhook management routes** — `api.webhooks.routes.enabled` (`WEBHOOKS_ROUTES_ENABLED`, default on).
+- Notes: minor; no schema changes; existing providers accept any id until they implement the contract.
+
 ### 1.105.6 — Aspidiske (Released 2026-12-05)
 - **Scheduler releases its pooled connection** — stored job closures were bound to `$this`, a reference cycle that kept
   a dropped `JobScheduler` and its pooled handle alive until GC (a 30-second pool wait on SQLite); now static.
