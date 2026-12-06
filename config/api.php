@@ -336,6 +336,21 @@ return [
 
         /*
         |--------------------------------------------------------------------------
+        | Management Routes
+        |--------------------------------------------------------------------------
+        |
+        | The /webhooks/subscriptions and /webhooks/deliveries management routes.
+        | Set WEBHOOKS_ROUTES_ENABLED=false when the application manages webhooks
+        | through its own endpoints (or not at all); dispatching is unaffected. This
+        | is a route switch: changing it rebuilds the cached route table on the next boot.
+        |
+        */
+        'routes' => [
+            'enabled' => env('WEBHOOKS_ROUTES_ENABLED', true),
+        ],
+
+        /*
+        |--------------------------------------------------------------------------
         | Queue Configuration
         |--------------------------------------------------------------------------
         |

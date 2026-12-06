@@ -81,7 +81,7 @@ final class ApiKeyService
      *
      * An optional `binding` confines the key to that binding for its whole life (rotation keeps
      * it; nothing changes it). Creating one is refused unless a provider is enforcing that binding
-     * type right now (see BindingRegistry::enforcing()).
+     * type right now and accepts its id (see BindingRegistry::accepts()).
      *
      * @param array{
      *     user_uuid: string,
@@ -92,16 +92,26 @@ final class ApiKeyService
      *     binding?: Binding|null,
      * } $attrs
      * @return array{plain: string, key: ApiKey}
-     * @throws BindingRefusedException when the binding's type is not being enforced
+     * @throws BindingRefusedException when the binding's type is not being enforced, or its
+     *         provider does not accept the id
      */
     public static function create(ApplicationContext $context, array $attrs): array
     {
         $binding = $attrs['binding'] ?? null;
-        if ($binding !== null && !BindingRegistry::fromContext($context)->enforcing($context, $binding->type)) {
-            throw new BindingRefusedException(sprintf(
-                'Cannot create an API key bound to "%s": that binding type is not being enforced.',
-                $binding->type
-            ));
+        if ($binding !== null) {
+            $registry = BindingRegistry::fromContext($context);
+            if (!$registry->enforcing($context, $binding->type)) {
+                throw new BindingRefusedException(sprintf(
+                    'Cannot create an API key bound to "%s": that binding type is not being enforced.',
+                    $binding->type
+                ));
+            }
+            if (!$registry->accepts($context, $binding)) {
+                throw new BindingRefusedException(sprintf(
+                    'Cannot create an API key bound to "%s": its provider does not accept that id.',
+                    $binding->type
+                ));
+            }
         }
 
         $env = $context->getEnvironment();

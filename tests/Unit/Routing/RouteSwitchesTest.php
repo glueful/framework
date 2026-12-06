@@ -129,6 +129,7 @@ final class RouteSwitchesTest extends TestCase
                 'resource.security.bulk_operations' => false,
                 'auth.session_cookie.enabled' => false,
                 'uploads.enabled' => true,
+                'api.webhooks.routes.enabled' => true,
             ],
             $switches->all()
         );
@@ -318,6 +319,26 @@ final class RouteSwitchesTest extends TestCase
 
         self::assertSame(0, $blobRoutes(false));
         self::assertGreaterThan(0, $blobRoutes(true));
+    }
+
+    public function testTheWebhookManagementRoutesFollowTheirSwitch(): void
+    {
+        $webhookRoutes = function (?bool $enabled): int {
+            $context = $this->context();
+            if ($enabled !== null) {
+                $context->overrideConfig('api.webhooks.routes.enabled', $enabled);
+            }
+            $router = $this->router($context);
+            (static function (Router $router): void {
+                require dirname(__DIR__, 3) . '/routes/webhooks.php';
+            })($router);
+
+            return count($router->getAllRoutes());
+        };
+
+        self::assertSame(0, $webhookRoutes(false));
+        self::assertSame(11, $webhookRoutes(true));
+        self::assertSame(11, $webhookRoutes(null), 'on by default');
     }
 
     public function testWhenEnabledOnAnAttributeRoutedControllerOrAction(): void

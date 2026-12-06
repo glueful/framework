@@ -22,6 +22,7 @@ use Glueful\Routing\Middleware\AuthMiddleware;
 use Glueful\Routing\RouteManifest;
 use Glueful\Tests\Support\Auth\InMemoryUserProvider;
 use Glueful\Tests\Support\Bindings\FakeBindingProvider;
+use Glueful\Tests\Support\Bindings\FakeTargetValidatingBindingProvider;
 use LogicException;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
@@ -98,6 +99,16 @@ final class BoundApiKeyAuthenticationTest extends TestCase
 
         $this->expectException(BindingRefusedException::class);
         $this->createBound('A');
+    }
+
+    public function testCreatingAKeyForAnIdTheProviderDoesNotAcceptIsRefused(): void
+    {
+        $this->useRegistry(new BindingRegistry([new FakeTargetValidatingBindingProvider(['A'])]));
+        self::assertSame('A', $this->createBound('A')['key']->binding_id);
+
+        $this->expectException(BindingRefusedException::class);
+        $this->expectExceptionMessage('does not accept that id');
+        $this->createBound('unknown');
     }
 
     public function testRotatingABoundKeyKeepsTheBinding(): void

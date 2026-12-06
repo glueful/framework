@@ -97,14 +97,15 @@ class Webhook
      *
      * A `$binding` makes the subscription receive only events raised inside that binding, for
      * its whole life (it can't be changed later). Refused unless a provider is enforcing that
-     * binding type right now.
+     * binding type right now and accepts its id (see BindingRegistry::accepts()).
      *
      * @param array<string>|string $events Events to subscribe to (supports wildcards)
      * @param string $url The webhook endpoint URL
      * @param array<string, mixed> $metadata Optional metadata
      * @param Binding|null $binding Optional owner; null = unbound (receives every event)
      * @return WebhookSubscription The created subscription
-     * @throws BindingRefusedException when the binding's type is not being enforced
+     * @throws BindingRefusedException when the binding's type is not being enforced, or its
+     *         provider does not accept the id
      */
     public static function subscribe(
         array|string $events,
@@ -124,9 +125,16 @@ class Webhook
         // Binding columns are written only for a bound subscription, so an unbound one inserts
         // exactly the columns it always did.
         if ($binding !== null) {
-            if (!BindingRegistry::fromContext($context)->enforcing($context, $binding->type)) {
+            $registry = BindingRegistry::fromContext($context);
+            if (!$registry->enforcing($context, $binding->type)) {
                 throw new BindingRefusedException(sprintf(
                     'Cannot create a webhook subscription bound to "%s": that binding type is not being enforced.',
+                    $binding->type
+                ));
+            }
+            if (!$registry->accepts($context, $binding)) {
+                throw new BindingRefusedException(sprintf(
+                    'Cannot create a webhook subscription bound to "%s": its provider does not accept that id.',
                     $binding->type
                 ));
             }

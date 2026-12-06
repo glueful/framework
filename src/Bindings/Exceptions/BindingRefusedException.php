@@ -12,7 +12,8 @@ use RuntimeException;
  *
  * Authentication turns this into the generic API-key failure (401 "Invalid API key"), the same
  * response as an unknown key, so a client cannot probe which check failed. Creating a bound key
- * or subscription for a type that is not being enforced throws it too.
+ * or subscription throws it too, for a type that is not being enforced or an id its provider
+ * does not accept (see BindingRegistry::accepts()).
  */
 class BindingRefusedException extends RuntimeException
 {
