@@ -54,7 +54,8 @@ final class RouteSwitches
      * The framework's own switches, each `config key => default`:
      * - `resource.routes.enabled` / `resource.security.bulk_operations`: routes/resource.php;
      * - `auth.session_cookie.enabled`: the cookie session routes in routes/auth.php;
-     * - `uploads.enabled`: the blob routes in routes/blobs.php.
+     * - `uploads.enabled`: the blob routes in routes/blobs.php;
+     * - `api.webhooks.routes.enabled`: the webhook management routes in routes/webhooks.php.
      *
      * @var array<string, bool>
      */
@@ -63,6 +64,7 @@ final class RouteSwitches
         'resource.security.bulk_operations' => false,
         'auth.session_cookie.enabled' => false,
         'uploads.enabled' => true,
+        'api.webhooks.routes.enabled' => true,
     ];
 
     /**

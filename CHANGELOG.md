@@ -8,6 +8,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **Binding providers can refuse an id: `Glueful\Bindings\Contracts\ValidatesBindingTargets`.** Creating a bound webhook subscription or API key only checked that some provider was enforcing the binding's type, so any id of that type was accepted, including an owner that doesn't exist or is inactive. A provider can now also implement `ValidatesBindingTargets::accepts(ApplicationContext, Binding): bool`, and the new `BindingRegistry::accepts()` combines it with `enforcing()`. `Webhook::subscribe()` and `ApiKeyService::create()` both call it, so the framework's `/webhooks/subscriptions` route, an application's own routes and the `apikey:create` command are all refused the same way: `BindingRefusedException`, which the webhook route returns as `422` with the reason. Providers that don't implement the interface accept any id, as before.
+- **Route switch for the webhook management routes: `api.webhooks.routes.enabled`** (`WEBHOOKS_ROUTES_ENABLED`, default on). Applications that manage webhooks through their own endpoints, or not at all, can turn off `/webhooks/subscriptions` and `/webhooks/deliveries`. Before this they couldn't: registering the same route again fails a fresh boot. Dispatching and delivery are unaffected. Like the other framework switches, a change rebuilds the cached route table on the next boot.
+
 ## [1.105.6] - 2026-12-05 — Aspidiske
 
 Schedulers release their pooled connection; the OpenAPI server URL honours `BASE_URL`.

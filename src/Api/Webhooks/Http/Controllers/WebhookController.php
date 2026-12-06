@@ -154,7 +154,7 @@ class WebhookController extends BaseController
         description: 'Created subscription + signing secret.',
     )]
     #[ApiResponse(400, description: 'Invalid URL, events or binding.')]
-    #[ApiResponse(422, description: 'The binding type is not being enforced.')]
+    #[ApiResponse(422, description: 'Binding refused: its type is not being enforced, or its id is not accepted.')]
     public function createSubscription(Request $request): \Symfony\Component\HttpFoundation\Response
     {
         $this->requirePermission('system.config.edit');
@@ -194,8 +194,8 @@ class WebhookController extends BaseController
                 $data['metadata'] ?? [],
                 $binding
             );
-        } catch (BindingRefusedException) {
-            return Response::error('The binding type is not being enforced', 422);
+        } catch (BindingRefusedException $e) {
+            return Response::error($e->getMessage(), 422);
         }
 
         return Response::success(

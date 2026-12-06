@@ -9,6 +9,7 @@ use Glueful\Bindings\BindingRegistry;
 use Glueful\Bindings\Exceptions\AmbiguousBindingException;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Tests\Support\Bindings\FakeBindingProvider;
+use Glueful\Tests\Support\Bindings\FakeTargetValidatingBindingProvider;
 use LogicException;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
@@ -59,6 +60,26 @@ final class BindingRegistryTest extends TestCase
 
         $tenant->enforcingNow = false;
         self::assertFalse($registry->enforcing($this->context, 'tenant'), 'registered but switched off');
+    }
+
+    public function testAcceptsNeedsAnEnforcedTypeAndAnIdItsProviderAccepts(): void
+    {
+        $tenant = new FakeTargetValidatingBindingProvider(['A']);
+        $registry = new BindingRegistry([$tenant]);
+
+        self::assertTrue($registry->accepts($this->context, new Binding('tenant', 'A')));
+        self::assertFalse($registry->accepts($this->context, new Binding('tenant', 'B')), 'id not accepted');
+        self::assertFalse($registry->accepts($this->context, new Binding('seller', 'A')), 'no provider owns it');
+
+        $tenant->inner->enforcingNow = false;
+        self::assertFalse($registry->accepts($this->context, new Binding('tenant', 'A')), 'not enforcing');
+    }
+
+    public function testAProviderThatDoesNotValidateTargetsAcceptsAnyId(): void
+    {
+        $registry = new BindingRegistry([new FakeBindingProvider('tenant')]);
+
+        self::assertTrue($registry->accepts($this->context, new Binding('tenant', 'anything')));
     }
 
     public function testAnEmptyRegistryEnforcesNothingAndHasNoCurrentBinding(): void

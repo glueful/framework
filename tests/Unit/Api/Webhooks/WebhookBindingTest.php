@@ -21,6 +21,7 @@ use Glueful\Migrations\Webhooks\AddWebhookSubscriptionBinding;
 use Glueful\Migrations\Webhooks\CreateWebhookTables;
 use Glueful\Routing\RouteManifest;
 use Glueful\Tests\Support\Bindings\FakeBindingProvider;
+use Glueful\Tests\Support\Bindings\FakeTargetValidatingBindingProvider;
 use LogicException;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
@@ -74,9 +75,7 @@ final class WebhookBindingTest extends TestCase
 
         $this->tenants = new FakeBindingProvider('tenant');
         $this->registry = new BindingRegistry([$this->tenants]);
-        $container = $app->getContainer();
-        self::assertInstanceOf(Container::class, $container);
-        $this->context->setContainer($container->with([BindingRegistry::class => $this->registry]));
+        $this->useRegistry($this->registry);
 
         Webhook::reset();
         Webhook::setContext($this->context);
@@ -112,6 +111,17 @@ final class WebhookBindingTest extends TestCase
     {
         $this->expectException(BindingRefusedException::class);
         Webhook::subscribe(['order.*'], 'https://a.example/hook', [], new Binding('seller', 'S'));
+    }
+
+    public function testSubscribingToAnIdTheProviderDoesNotAcceptIsRefused(): void
+    {
+        $this->useRegistry(new BindingRegistry([new FakeTargetValidatingBindingProvider(['A'])]));
+        $sub = Webhook::subscribe(['order.*'], 'https://a.example/hook', [], new Binding('tenant', 'A'));
+        self::assertSame('A', $sub->getBinding()?->id);
+
+        $this->expectException(BindingRefusedException::class);
+        $this->expectExceptionMessage('does not accept that id');
+        Webhook::subscribe(['order.*'], 'https://a.example/hook', [], new Binding('tenant', 'unknown'));
     }
 
     public function testASubscriptionsBindingIsImmutableOnTheModel(): void
@@ -259,6 +269,21 @@ final class WebhookBindingTest extends TestCase
         self::assertSame(0, (int) $this->db->table('webhook_subscriptions')->count());
     }
 
+    public function testCreateRefusesAnIdTheProviderDoesNotAcceptWith422(): void
+    {
+        // The management route takes the binding from the body; the provider has the last word.
+        $this->useRegistry(new BindingRegistry([new FakeTargetValidatingBindingProvider(['A'])]));
+
+        $response = $this->controller()->createSubscription($this->jsonRequest('POST', [
+            'url' => 'https://a.example/hook',
+            'events' => ['order.*'],
+            'binding' => ['type' => 'tenant', 'id' => 'inactive-or-unknown'],
+        ]));
+
+        self::assertSame(422, $response->getStatusCode());
+        self::assertSame(0, (int) $this->db->table('webhook_subscriptions')->count());
+    }
+
     public function testUpdateRefusesABindingWith422AndLeavesTheSubscriptionAlone(): void
     {
         $sub = Webhook::subscribe(['order.*'], 'https://a.example/hook', [], new Binding('tenant', 'A'));
@@ -329,6 +354,13 @@ final class WebhookBindingTest extends TestCase
             ): void {
             }
         };
+    }
+
+    private function useRegistry(BindingRegistry $registry): void
+    {
+        $container = $this->context->getContainer();
+        self::assertInstanceOf(Container::class, $container);
+        $this->context->setContainer($container->with([BindingRegistry::class => $registry]));
     }
 
     /** @param array<string, mixed> $body */

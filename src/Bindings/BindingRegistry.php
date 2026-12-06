@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Bindings;
 
 use Glueful\Bindings\Contracts\BindingProvider;
+use Glueful\Bindings\Contracts\ValidatesBindingTargets;
 use Glueful\Bindings\Exceptions\AmbiguousBindingException;
 use Glueful\Bootstrap\ApplicationContext;
 use LogicException;
@@ -86,6 +87,21 @@ final class BindingRegistry
         $provider = $this->providers[$type] ?? null;
 
         return $provider !== null && $provider->isEnforcing($context);
+    }
+
+    /**
+     * Whether something may be bound to `$binding`: its type is being enforced (see
+     * {@see self::enforcing()}) and, when the provider implements {@see ValidatesBindingTargets},
+     * the provider accepts that id. Gates creating bound webhook subscriptions and API keys.
+     */
+    public function accepts(ApplicationContext $context, Binding $binding): bool
+    {
+        if (!$this->enforcing($context, $binding->type)) {
+            return false;
+        }
+        $provider = $this->providers[$binding->type];
+
+        return !$provider instanceof ValidatesBindingTargets || $provider->accepts($context, $binding);
     }
 
     /**
