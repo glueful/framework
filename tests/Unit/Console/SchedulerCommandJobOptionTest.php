@@ -7,12 +7,14 @@ namespace Glueful\Tests\Unit\Console;
 use Glueful\Application;
 use Glueful\Console\Commands\Queue\SchedulerCommand;
 use Glueful\Framework;
+use Glueful\Lock\LockInterface;
 use Glueful\Lock\LockManagerInterface;
 use Glueful\Routing\RouteManifest;
 use Glueful\Scheduler\JobScheduler;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Lock\Exception\LockConflictedException;
 
 /**
  * `queue:scheduler run --job=<id>` runs one task, matched by its id only.
@@ -43,6 +45,7 @@ final class SchedulerCommandJobOptionTest extends TestCase
         $this->app = Framework::create($this->appPath)->boot(allowReboot: true);
         JobSchedulerDouble::$ran = [];
         JobSchedulerDouble::$lockConflict = false;
+        ConflictingLockManager::$resources = [];
     }
 
     protected function tearDown(): void
@@ -97,6 +100,35 @@ final class SchedulerCommandJobOptionTest extends TestCase
         self::assertSame(Command::SUCCESS, $tester->execute(['action' => 'run', '--job' => 'mem:good']));
         self::assertStringContainsString('already running', $tester->getDisplay());
         self::assertStringNotContainsString('✓ good', $tester->getDisplay());
+    }
+
+    public function testARealLockConflictPrintsAlreadyRunning(): void
+    {
+        $command = new class ($this->app->getContainer(), $this->app->getContext()) extends SchedulerCommand {
+            protected function createScheduler(?LockManagerInterface $lockManager): JobScheduler
+            {
+                return new JobSchedulerDouble(new ConflictingLockManager(), $this->getContext());
+            }
+        };
+        $tester = new CommandTester($command);
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['action' => 'run', '--job' => 'mem:good']));
+        self::assertStringContainsString('good: already running', $tester->getDisplay());
+        self::assertStringNotContainsString('✓ good', $tester->getDisplay());
+        self::assertSame([], JobSchedulerDouble::$ran);
+        self::assertSame(['scheduler:job:good'], ConflictingLockManager::$resources);
+    }
+
+    public function testJobAndForceTogetherAreRefused(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(
+            Command::FAILURE,
+            $tester->execute(['action' => 'run', '--job' => 'mem:good', '--force' => true])
+        );
+        self::assertStringContainsString('--job and --force cannot be used together.', $tester->getDisplay());
+        self::assertSame([], JobSchedulerDouble::$ran);
     }
 
     public function testDryRunResolvesTheId(): void
@@ -185,5 +217,49 @@ final class JobSchedulerDouble extends JobScheduler
             return ['ok' => true, 'error' => null, 'skipped' => true, 'result' => null, 'throwable' => null];
         }
         return parent::runOne($job);
+    }
+}
+
+/**
+ * A lock manager whose every lock is held elsewhere: executeWithLock() conflicts without running.
+ */
+final class ConflictingLockManager implements LockManagerInterface
+{
+    /** @var list<string> */
+    public static array $resources = [];
+
+    public function executeWithLock(string $resource, callable $callback, ?float $ttl = null): mixed
+    {
+        self::$resources[] = $resource;
+        throw new LockConflictedException('held elsewhere');
+    }
+
+    public function createLock(string $resource, ?float $ttl = null, ?bool $autoRelease = true): LockInterface
+    {
+        throw new \LogicException('not used');
+    }
+
+    public function acquireLock(string $resource, ?float $ttl = null): bool
+    {
+        throw new \LogicException('not used');
+    }
+
+    public function releaseLock(string $resource): bool
+    {
+        throw new \LogicException('not used');
+    }
+
+    public function isLocked(string $resource): bool
+    {
+        throw new \LogicException('not used');
+    }
+
+    public function waitAndExecute(
+        string $resource,
+        callable $callback,
+        float $maxWait = 10.0,
+        ?float $ttl = null
+    ): mixed {
+        throw new \LogicException('not used');
     }
 }

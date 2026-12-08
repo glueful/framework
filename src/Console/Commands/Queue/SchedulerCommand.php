@@ -109,6 +109,10 @@ class SchedulerCommand extends BaseCommand
             $this->io->error('--job can only be used with the run action');
             return self::FAILURE;
         }
+        if ($jobOption !== null && (bool) $input->getOption('force')) {
+            $this->io->error('--job and --force cannot be used together.');
+            return self::FAILURE;
+        }
 
         try {
             return match ($action) {
