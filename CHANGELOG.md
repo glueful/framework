@@ -8,6 +8,15 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **Stable scheduled-task ids, and a read-only `JobScheduler::inventory()`.** Every task now has an id that doesn't depend on position or order: `db:{name}` for a stored task and `mem:{key}` for an in-memory one, where the key is the optional `id` (on `JobScheduler::register()`'s new fourth argument, or on a `schedule.jobs` entry) and otherwise the name. The two namespaces never collide, and a name that happens to look like an id (`mem:x`) is still just a name. `getJobs()` entries carry `id` and `ambiguous`; two in-memory tasks that share a key are both kept and both marked ambiguous, and `register()` logs a `Scheduled jobs share an id` warning. `JobScheduler::inventory(ApplicationContext)` lists the tasks the scheduler would run as `ResolvedJob` objects, using the same pure `ScheduleResolver` the constructor uses, and issues only `SELECT`s: a persistent entry that execution would `INSERT` or `UPDATE` is listed without being written. It throws a `\RuntimeException` when the store is on but `scheduled_jobs` can't be read. `runJob($identifier)` still runs the first task matching a name or uuid.
+- **`schedule.database_store` is now read by the scheduler.** Default `true`, so nothing changes until an app sets it to `false`.
+
+### Fixed
+
+- With `schedule.database_store` off, the scheduler no longer reads `scheduled_jobs`, and a `persistence: true` task runs in memory with a warning instead of failing.
+
 ## [1.106.0] - 2026-12-06 — Atik
 
 Binding providers can refuse an id; the webhook management routes get a route switch.

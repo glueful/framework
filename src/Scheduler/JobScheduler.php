@@ -95,10 +95,82 @@ class JobScheduler
 
         // Schema is owned by the core 'glueful/framework:scheduler' migration (registered when
         // schedule.database_store is true). No lazy runtime DDL — run `php glueful migrate:run`.
-        $this->loadJobsFromDatabase();
+        $this->loadCoreJobsFromConfig();
+    }
 
-         // Register core jobs from config file
-         $this->loadCoreJobsFromConfig();
+    /**
+     * Whether the database store is on. Only an explicit false turns it off.
+     */
+    private static function storeEnabled(?ApplicationContext $context): bool
+    {
+        return $context === null || (bool) config($context, 'schedule.database_store', true);
+    }
+
+    /**
+     * Every scheduled_jobs row (enabled or not), oldest first within a name.
+     *
+     * @return list<array<string, mixed>>
+     * @throws \Throwable when the rows can't be read
+     */
+    private static function readStoredRows(Connection $db): array
+    {
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $db->table('scheduled_jobs')
+            ->select(['*'])
+            ->orderBy('name', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        return $rows;
+    }
+
+    /**
+     * The `schedule.jobs` entries from the app's schedule config file.
+     *
+     * @param \Closure(string, array<string, mixed>): void|null $warn Told about a malformed file
+     * @return array<int, mixed>
+     */
+    private static function readConfigEntries(?ApplicationContext $context, ?\Closure $warn = null): array
+    {
+        $configFile = $context !== null
+            ? config_path($context, 'schedule.php')
+            : 'config/schedule.php';
+        if (!file_exists($configFile)) {
+            return [];
+        }
+
+        $coreJobs = require $configFile;
+        if (!is_array($coreJobs) || !isset($coreJobs['jobs']) || !is_array($coreJobs['jobs'])) {
+            if ($warn !== null) {
+                $warn('Invalid schedule configuration format', ['file' => $configFile]);
+            }
+            return [];
+        }
+
+        return $coreJobs['jobs'];
+    }
+
+    /**
+     * Every task the scheduler would run, with its stable id, without running or writing anything.
+     *
+     * Runs the same resolution as the constructor but never calls registerInDatabase(): only
+     * SELECTs reach the database.
+     *
+     * @return list<ResolvedJob>
+     * @throws \RuntimeException when the store is on but its rows can't be read
+     */
+    public static function inventory(ApplicationContext $context): array
+    {
+        $rows = null;
+        if (self::storeEnabled($context)) {
+            try {
+                $rows = self::readStoredRows(Connection::fromContext($context));
+            } catch (\Throwable $e) {
+                throw new \RuntimeException('Failed to read scheduled jobs: ' . $e->getMessage(), 0, $e);
+            }
+        }
+
+        return ScheduleResolver::resolve($rows, self::readConfigEntries($context));
     }
 
     private function getLockManagerFromContainer(): ?LockManagerInterface
@@ -122,16 +194,36 @@ class JobScheduler
      * @param string   $schedule  Cron expression (e.g., '* * * * *', '@daily')
      * @param callable $callback  Function to execute
      * @param string   $name      Job name
+     * @param string|null $id     Stable id key; the task id is `mem:{id}`, defaulting to the name
      */
-    public function register(string $schedule, callable $callback, string $name = ''): void
+    public function register(string $schedule, callable $callback, string $name = '', ?string $id = null): void
     {
         $jobName = $name !== '' ? $name : 'job_' . count($this->jobs);
+        $taskId = ScheduleResolver::memoryId($id !== null && $id !== '' ? $id : $jobName);
 
         $this->jobs[] = [
+            'id' => $taskId,
+            'ambiguous' => false,
             'name' => $jobName,
             'schedule' => $schedule,
             'callback' => $callback,
         ];
+
+        $sharing = [];
+        foreach ($this->jobs as $job) {
+            if (($job['id'] ?? null) === $taskId) {
+                $sharing[] = (string) $job['name'];
+            }
+        }
+        $repeated = count($sharing) > 1;
+        foreach ($this->jobs as $i => $job) {
+            if (($job['id'] ?? null) === $taskId) {
+                $this->jobs[$i]['ambiguous'] = $repeated;
+            }
+        }
+        if ($repeated) {
+            $this->log('Scheduled jobs share an id', 'warning', ['id' => $taskId, 'names' => $sharing]);
+        }
     }
 
     /**
@@ -212,6 +304,8 @@ class JobScheduler
         ));
         if ($enabled) {
             $this->jobs[] = [
+                'id' => ScheduleResolver::storedId($name),
+                'ambiguous' => false,
                 'uuid' => $uuid,
                 'name' => $name,
                 'schedule' => $schedule,
@@ -283,36 +377,6 @@ class JobScheduler
 
             throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
         };
-    }
-
-    /**
-     * Load jobs from database into memory
-     */
-    protected function loadJobsFromDatabase(): void
-    {
-        try {
-            $dbJobs = $this->db->table('scheduled_jobs')
-                ->select(['*'])
-                ->where('is_enabled', 1)
-                ->orderBy('name', 'ASC')
-                ->get();
-
-            foreach ($dbJobs as $job) {
-                $this->jobs[] = [
-                    'uuid' => $job['uuid'],
-                    'name' => $job['name'],
-                    'schedule' => $job['schedule'],
-                    'callback' => $this->databaseJobCallback($job),
-                    'next_run' => $job['next_run'],
-                    'from_database' => true
-                ];
-            }
-        } catch (\Exception $e) {
-            FrameworkLogger::for($this->context)->warning(
-                'Failed to load scheduled jobs from database',
-                ['error' => $e->getMessage()]
-            );
-        }
     }
 
     /**
@@ -550,94 +614,137 @@ class JobScheduler
         return null; // Job not found
     }
 
+    /**
+     * Load the scheduled tasks: the stored rows (when the database store is on) and the
+     * `schedule.jobs` config entries, resolved through {@see ScheduleResolver} and registered.
+     *
+     * With `schedule.database_store` off no row is read and a `persistence => true` entry runs in
+     * memory (one warning per entry).
+     */
     public function loadCoreJobsFromConfig(): void
     {
-        $configFile = $this->context !== null
-            ? config_path($this->context, 'schedule.php')
-            : 'config/schedule.php';
-        if (!file_exists($configFile)) {
-            return;
+        $storeOn = self::storeEnabled($this->context);
+
+        $rows = null;
+        if ($storeOn) {
+            try {
+                $rows = self::readStoredRows($this->db);
+            } catch (\Exception $e) {
+                $this->log('Failed to load scheduled jobs from database', 'warning', ['error' => $e->getMessage()]);
+                $rows = [];
+            }
         }
 
         try {
-            $coreJobs = require $configFile;
-            if (!isset($coreJobs['jobs']) || !is_array($coreJobs['jobs'])) {
-                $this->log('Invalid schedule configuration format', 'warning', ['file' => $configFile]);
-                return;
+            $entries = self::readConfigEntries(
+                $this->context,
+                fn (string $message, array $ctx) => $this->log($message, 'warning', $ctx)
+            );
+            $this->logSkippedEntries($entries);
+
+            foreach (ScheduleResolver::resolve($rows, $entries) as $resolved) {
+                $this->applyResolvedJob($resolved, $storeOn);
             }
-            // error_log('Core jobs: ' . json_encode($coreJobs['jobs']));
-            foreach ($coreJobs['jobs'] as $job) {
-                // A job declared `enabled => false` (typically an env switch) never runs.
-                if (isset($job['enabled']) && (bool) $job['enabled'] === false) {
-                    continue;
-                }
-
-                // Skip jobs with missing required fields
-                if (!isset($job['name']) || !isset($job['schedule']) || !isset($job['handler_class'])) {
-                    $this->log(
-                        'Skipping scheduled job with missing required fields',
-                        'warning',
-                        ['job' => $job['name'] ?? 'unnamed']
-                    );
-                    continue;
-                }
-
-                // Validate handler class existence
-                if (!class_exists($job['handler_class'])) {
-                    $this->log(
-                        'Skipping scheduled job: handler class not found',
-                        'warning',
-                        ['job' => $job['name'], 'handler' => $job['handler_class']]
-                    );
-                    continue;
-                }
-
-                // Register based on persistence flag
-                $isPersistent = (bool) ($job['persistence'] ?? false);
-                if ($isPersistent) {
-                    $this->registerInDatabase(
-                        $job['name'],
-                        $job['schedule'],
-                        $job['handler_class'],
-                        $job['parameters'] ?? []
-                    );
-                    // $this->log("Registered persistent job: {$job['name']}", 'info');
-                } else {
-                    // In-memory job: resolve and run the handler exactly as a database job is run
-                    // (JobInterface required, the application context handed over). The parameters
-                    // come from the app's own config file, so no payload signature is involved.
-                    // Static for the same reason as databaseJobCallback(): no cycle through $this.
-                    $context = $this->context;
-                    $this->register($job['schedule'], static function () use ($job, $context) {
-                        $handlerClass = (string) $job['handler_class'];
-                        $parameters = (array) ($job['parameters'] ?? []);
-
-                        try {
-                            $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $context);
-                        } catch (\Throwable $e) {
-                            throw new \RuntimeException(
-                                "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
-                                0,
-                                $e
-                            );
-                        }
-
-                        if (method_exists($handler, 'handle')) {
-                            return $handler->handle($parameters);
-                        }
-
-                        throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
-                    }, $job['name']);
-                }
-            }
-            // error_log('Core jobs loaded successfully:'.json_encode($coreJobs['jobs']));
         } catch (\Exception $e) {
             $this->log('Failed to load scheduled jobs from config', 'error', ['error' => $e->getMessage()]);
         }
     }
 
     /**
-     * Get all registered jobs.
+     * Log the config entries the resolver skips, as the loader always did.
+     *
+     * @param array<int, mixed> $entries
+     */
+    private function logSkippedEntries(array $entries): void
+    {
+        foreach ($entries as $job) {
+            if (!is_array($job) || (isset($job['enabled']) && (bool) $job['enabled'] === false)) {
+                continue;
+            }
+            if (!isset($job['name']) || !isset($job['schedule']) || !isset($job['handler_class'])) {
+                $this->log(
+                    'Skipping scheduled job with missing required fields',
+                    'warning',
+                    ['job' => $job['name'] ?? 'unnamed']
+                );
+            } elseif (!class_exists($job['handler_class'])) {
+                $this->log(
+                    'Skipping scheduled job: handler class not found',
+                    'warning',
+                    ['job' => $job['name'], 'handler' => $job['handler_class']]
+                );
+            }
+        }
+    }
+
+    private function applyResolvedJob(ResolvedJob $resolved, bool $storeOn): void
+    {
+        $config = $resolved->config;
+
+        if ($config === null) {
+            // A stored row with no config entry.
+            $row = (array) $resolved->row;
+            $this->jobs[] = [
+                'id' => $resolved->id,
+                'ambiguous' => false,
+                'uuid' => $row['uuid'],
+                'name' => $row['name'],
+                'schedule' => $row['schedule'],
+                'callback' => $this->databaseJobCallback($row),
+                'next_run' => $row['next_run'],
+                'from_database' => true,
+            ];
+            return;
+        }
+
+        if ($resolved->persist) {
+            $this->registerInDatabase(
+                $resolved->name,
+                $resolved->schedule,
+                (string) $config['handler_class'],
+                $config['parameters'] ?? []
+            );
+            return;
+        }
+
+        if (!$storeOn && (bool) ($config['persistence'] ?? false)) {
+            $this->log(
+                'Scheduled job persistence ignored: the database store is off',
+                'warning',
+                ['job' => $resolved->name]
+            );
+        }
+
+        // In-memory job: resolve and run the handler exactly as a database job is run
+        // (JobInterface required, the application context handed over). The parameters
+        // come from the app's own config file, so no payload signature is involved.
+        // Static for the same reason as databaseJobCallback(): no cycle through $this.
+        $context = $this->context;
+        $this->register($resolved->schedule, static function () use ($config, $context) {
+            $handlerClass = (string) $config['handler_class'];
+            $parameters = (array) ($config['parameters'] ?? []);
+
+            try {
+                $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $context);
+            } catch (\Throwable $e) {
+                throw new \RuntimeException(
+                    "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
+                    0,
+                    $e
+                );
+            }
+
+            if (method_exists($handler, 'handle')) {
+                return $handler->handle($parameters);
+            }
+
+            throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
+        }, $resolved->name, substr($resolved->id, 4));
+    }
+
+    /**
+     * Get all registered jobs. Each entry carries its stable `id` (`db:{name}` or `mem:{key}`) and
+     * `ambiguous` (another in-memory job shares the id).
      *
      * @return list<array<string, mixed>> List of jobs
      */
