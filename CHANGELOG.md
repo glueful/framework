@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.107.0] - 2026-12-08 — Atlas
+
+Scheduled tasks get stable ids, one outcome event per run, and `queue:scheduler run --job`.
+
 ### Added
 
 - **Stable scheduled-task ids, and a read-only `JobScheduler::inventory()`.** Every task now has an id: `db:{name}` for a stored task and `mem:{key}` for an in-memory one, where the key is the optional `id` (on `JobScheduler::register()`'s new fourth argument, or on a `schedule.jobs` entry) and otherwise the name. An unnamed `register()` task is named `job_{n}`, so its id depends on registration order: give a task a name or an id to keep its id stable. The two namespaces never collide, and a name that happens to look like an id (`mem:x`) is still just a name. `getJobs()` entries carry `id` and `ambiguous`; two in-memory tasks that share a key are both kept and both marked ambiguous, and `register()` logs a `Scheduled jobs share an id` warning. Enabled stored rows that share a name with no persistent config entry to collapse them (duplicates an earlier release inserted) are likewise all kept, all `db:{name}` and all marked ambiguous, with the same warning logged once per id when the scheduler is constructed. `JobScheduler::inventory(ApplicationContext)` lists the tasks the scheduler loads at construction (not tasks app code adds later with `register()`) as `ResolvedJob` objects (an in-memory one carries its `key`), using the same pure `ScheduleResolver` the constructor uses, and issues only `SELECT`s: a persistent entry that execution would `INSERT` or `UPDATE` is listed without being written. It throws a `\RuntimeException` when the store is on but `scheduled_jobs` can't be read. `runJob($identifier)` runs the first task matching a name, uuid or id.

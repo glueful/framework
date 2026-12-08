@@ -23,6 +23,16 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.107.0 — Atlas (Released 2026-12-08)
+- **Stable scheduled-task ids** — `db:{name}` / `mem:{key}` (optional `id` on config entries and `register()`),
+  shared ids marked `ambiguous`; read-only `JobScheduler::inventory()` via the pure `ScheduleResolver`.
+- **One outcome event per run** — `ScheduledJobSucceeded` / `ScheduledJobFailed` (phase `acquire`/`run`/`release`)
+  for due, forced and single runs; forced and single runs now take the task's lock.
+- **`queue:scheduler run --job=<id>`** and `runJobById()` (strict id match); `list` shows ids; skips carry a `reason`.
+- **`schedule.database_store`** is now honoured (default on).
+- Fixed: a failing stored task no longer gets a second "Lock error:" `job_executions` row.
+- Notes: minor; no schema changes; see the changelog's upgrade notes for `runJob()` and `runJobWithLock()` overrides.
+
 ### 1.106.0 — Atik (Released 2026-12-06)
 - **Binding providers can refuse an id** — optional `ValidatesBindingTargets` contract + `BindingRegistry::accepts()`;
   `Webhook::subscribe()` and `ApiKeyService::create()` refuse an id the provider rejects (unknown or inactive owner),
