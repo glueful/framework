@@ -219,7 +219,7 @@ final class JobSchedulerInventoryTest extends TestCase
         }
         $sql = implode("\n", $this->captured());
 
-        self::assertSame([['job' => 'prune', 'ok' => true, 'error' => null]], $results);
+        self::assertSame([['job' => 'prune', 'ok' => true, 'error' => null, 'skipped' => false]], $results);
         self::assertSame(['mem:prune'], array_column($scheduler->getJobs(), 'id'));
         self::assertSame(1, count(InventoryRecordingJob::$runs));
         self::assertStringNotContainsString('scheduled_jobs', $sql);

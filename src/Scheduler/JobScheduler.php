@@ -6,11 +6,14 @@ use Cron\CronExpression;
 use DateTime;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
+use Glueful\Events\Scheduler\ScheduledJobFailed;
+use Glueful\Events\Scheduler\ScheduledJobSucceeded;
 use Glueful\Helpers\Utils;
 use Glueful\Lock\LockManagerInterface;
 use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\JobHandlerResolver;
 use Glueful\Queue\QueuePayloadSigner;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Lock\Exception\LockConflictedException;
 
 /**
@@ -78,16 +81,23 @@ class JobScheduler
 
     private ?ApplicationContext $context;
 
+    /** PSR-14 dispatcher for run outcome events; null dispatches nothing */
+    private ?EventDispatcherInterface $events;
+
     /** @var list<array<string, mixed>> Rows loadJobsFromDatabase() read (all, enabled or not) */
     private array $storedRows = [];
 
     /**
      * Constructor
      */
-    public function __construct(?LockManagerInterface $lockManager = null, ?ApplicationContext $context = null)
-    {
+    public function __construct(
+        ?LockManagerInterface $lockManager = null,
+        ?ApplicationContext $context = null,
+        ?EventDispatcherInterface $events = null
+    ) {
         $this->context = $context;
         $this->db = Connection::fromContext($this->context);
+        $this->events = $events ?? $this->getEventDispatcherFromContainer();
 
         // Get lock manager from container if not provided
         if ($lockManager !== null) {
@@ -188,6 +198,24 @@ class JobScheduler
             $container = container($this->context);
             $manager = $container->get(LockManagerInterface::class);
             return $manager instanceof LockManagerInterface ? $manager : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function getEventDispatcherFromContainer(): ?EventDispatcherInterface
+    {
+        if ($this->context === null || !function_exists('container')) {
+            return null;
+        }
+
+        try {
+            $container = container($this->context);
+            if (!$container->has(EventDispatcherInterface::class)) {
+                return null;
+            }
+            $dispatcher = $container->get(EventDispatcherInterface::class);
+            return $dispatcher instanceof EventDispatcherInterface ? $dispatcher : null;
         } catch (\Throwable) {
             return null;
         }
@@ -493,7 +521,8 @@ class JobScheduler
      * A failing job does not stop the others: each failure is logged and recorded against the
      * job (executeJob() does both), and the tick moves on to the next due job.
      *
-     * @return list<array{job: string, ok: bool, error: string|null}> One entry per due job
+     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool}> One entry per
+     *     due job; `skipped` is a lock conflict (the job is already running), which keeps ok true
      */
     public function runDueJobs(): array
     {
@@ -504,62 +533,207 @@ class JobScheduler
             if (!(new CronExpression($job['schedule']))->isDue($now)) {
                 continue;
             }
-            $name = (string) ($job['name'] ?? 'unknown');
-            try {
-                $this->runJobWithLock($job);
-                $results[] = ['job' => $name, 'ok' => true, 'error' => null];
-            } catch (\Throwable $e) {
-                $results[] = ['job' => $name, 'ok' => false, 'error' => $e->getMessage()];
-            }
+            $results[] = $this->resultEntry($job, $this->runOne($job));
         }
 
         return $results;
     }
 
     /**
-     * Run a job with distributed locking to prevent concurrent executions
+     * Run a job with distributed locking to prevent concurrent executions.
      *
      * @param array<string, mixed> $job Job configuration array
      * @return mixed Job execution result or null if lock cannot be acquired
+     * @throws \Throwable the run's failure (the task's own throwable when the task failed)
      */
     protected function runJobWithLock(array $job): mixed
     {
-        $jobName = $job['name'] ?? 'unknown';
-        $lockResource = "scheduler:job:{$jobName}";
-        $lockTtl = 3600.0; // 1 hour max execution time
+        $outcome = $this->runOne($job);
+        if ($outcome['throwable'] !== null) {
+            throw $outcome['throwable'];
+        }
 
-        // Skip if no lock manager available
+        return $outcome['result'];
+    }
+
+    /**
+     * The one execution path for due, forced and single runs.
+     *
+     * Takes the task's lock (when a lock manager is available), runs it through executeJob(), and
+     * once the lock is released dispatches exactly one ScheduledJobSucceeded or ScheduledJobFailed.
+     * A lock conflict before the task started is a skip and dispatches nothing.
+     *
+     * `throwable` is the original object: for a `run` failure the task's own throwable (never a
+     * release exception that replaced it), for `acquire` and `release` the caught throwable.
+     *
+     * @param array<string, mixed> $job Job configuration array
+     * @return array{ok: bool, error: string|null, skipped: bool, result: mixed, throwable: \Throwable|null}
+     */
+    protected function runOne(array $job): array
+    {
+        $jobName = $job['name'] ?? 'unknown';
+        // Set inside the lock callback: whether the task started, and its own throwable if any.
+        $run = new class {
+            public bool $started = false;
+            public ?\Throwable $taskError = null;
+        };
+        $task = function () use ($job, $run): mixed {
+            $run->started = true;
+            try {
+                return $this->executeJob($job);
+            } catch (\Throwable $e) {
+                $run->taskError = $e;
+                throw $e;
+            }
+        };
+
+        $startedAt = new \DateTimeImmutable();
+        $clock = hrtime(true);
+        $result = null;
+        $caught = null;
+
         if ($this->lockManager === null) {
             $this->log(
                 'No lock manager available, running scheduled job without locking',
                 'warning',
                 ['job' => $jobName]
             );
-            return $this->executeJob($job);
+            try {
+                $result = $task();
+            } catch (\Throwable $e) {
+                $caught = $e;
+            }
+        } else {
+            try {
+                $result = $this->lockManager->executeWithLock(
+                    "scheduler:job:{$jobName}",
+                    function () use ($task, $jobName): mixed {
+                        $this->log('Acquired lock for scheduled job', 'debug', ['job' => $jobName]);
+                        return $task();
+                    },
+                    3600.0 // 1 hour max execution time
+                );
+            } catch (\Throwable $e) {
+                $caught = $e;
+                if ($e instanceof LockConflictedException && !$run->started) {
+                    $this->log(
+                        'Scheduled job is already running on another process; skipping',
+                        'info',
+                        ['job' => $jobName]
+                    );
+                } else {
+                    $this->log(
+                        'Lock error for scheduled job',
+                        'error',
+                        ['job' => $jobName, 'error' => $e->getMessage()]
+                    );
+
+                    // Record the error if job has a UUID
+                    if (isset($job['uuid'])) {
+                        $this->recordJobExecution($job['uuid'], false, "Lock error: " . $e->getMessage());
+                    }
+                }
+            }
+        }
+
+        $finishedAt = new \DateTimeImmutable();
+        $durationMs = round((hrtime(true) - $clock) / 1e6, 2);
+        $started = $run->started;
+        $taskError = $run->taskError;
+
+        if ($caught instanceof LockConflictedException && !$started) {
+            return ['ok' => true, 'error' => null, 'skipped' => true, 'result' => null, 'throwable' => null];
+        }
+
+        $phase = null;
+        $failure = null;
+        $releaseError = null;
+        if ($taskError !== null) {
+            $phase = ScheduledJobFailed::PHASE_RUN;
+            $failure = $taskError;
+            if ($caught !== null && $caught !== $taskError) {
+                $releaseError = $caught->getMessage();
+            }
+        } elseif ($caught !== null) {
+            $phase = $started ? ScheduledJobFailed::PHASE_RELEASE : ScheduledJobFailed::PHASE_ACQUIRE;
+            $failure = $caught;
+        }
+
+        $id = (string) ($job['id'] ?? '');
+        $name = (string) $jobName;
+        $schedule = (string) ($job['schedule'] ?? '');
+        $ambiguous = (bool) ($job['ambiguous'] ?? false);
+
+        if ($failure === null) {
+            $this->dispatchOutcome(new ScheduledJobSucceeded(
+                $id,
+                $name,
+                $schedule,
+                $ambiguous,
+                $startedAt,
+                $finishedAt,
+                $durationMs
+            ), $name);
+
+            return ['ok' => true, 'error' => null, 'skipped' => false, 'result' => $result, 'throwable' => null];
+        }
+
+        $this->dispatchOutcome(new ScheduledJobFailed(
+            $id,
+            $name,
+            $schedule,
+            $ambiguous,
+            $startedAt,
+            $finishedAt,
+            $durationMs,
+            (string) $phase,
+            $failure->getMessage(),
+            $failure::class,
+            $releaseError
+        ), $name);
+
+        return [
+            'ok' => false,
+            'error' => $failure->getMessage(),
+            'skipped' => false,
+            'result' => null,
+            'throwable' => $failure,
+        ];
+    }
+
+    /**
+     * Dispatch a run's outcome event. A throwing listener is logged and never changes the run.
+     */
+    private function dispatchOutcome(object $event, string $jobName): void
+    {
+        if ($this->events === null) {
+            return;
         }
 
         try {
-            return $this->lockManager->executeWithLock($lockResource, function () use ($job, $jobName) {
-                $this->log('Acquired lock for scheduled job', 'debug', ['job' => $jobName]);
-                return $this->executeJob($job);
-            }, $lockTtl);
-        } catch (LockConflictedException $e) {
-            $this->log(
-                'Scheduled job is already running on another process; skipping',
-                'info',
-                ['job' => $jobName]
-            );
-            return null;
+            $this->events->dispatch($event);
         } catch (\Throwable $e) {
-            $this->log('Lock error for scheduled job', 'error', ['job' => $jobName, 'error' => $e->getMessage()]);
-
-            // Record the error if job has a UUID
-            if (isset($job['uuid'])) {
-                $this->recordJobExecution($job['uuid'], false, "Lock error: " . $e->getMessage());
-            }
-
-            throw $e;
+            $this->log(
+                'Scheduled job outcome listener failed',
+                'error',
+                ['job' => $jobName, 'event' => $event::class, 'error' => $e->getMessage()]
+            );
         }
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     * @param array{ok: bool, error: string|null, skipped: bool, result: mixed, throwable: \Throwable|null} $outcome
+     * @return array{job: string, ok: bool, error: string|null, skipped: bool}
+     */
+    private function resultEntry(array $job, array $outcome): array
+    {
+        return [
+            'job' => (string) ($job['name'] ?? 'unknown'),
+            'ok' => $outcome['ok'],
+            'error' => $outcome['error'],
+            'skipped' => $outcome['skipped'],
+        ];
     }
 
     /**
@@ -598,72 +772,39 @@ class JobScheduler
     }
 
     /**
-     * Run all registered jobs manually (ignoring schedule).
+     * Run all registered jobs manually (ignoring schedule), each under its lock: a job already
+     * running elsewhere is skipped rather than run twice.
      *
-     * @return list<array{job: string, ok: bool, error: string|null}> One entry per job
+     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool}> One entry per job
      */
     public function runAllJobs(): array
     {
         $results = [];
         foreach ($this->jobs as $job) {
-            $name = (string) ($job['name'] ?? 'unknown');
-            try {
-                $result = call_user_func($job['callback']);
-                $this->log('Executed scheduled job', 'info', ['job' => $name]);
-
-                // Record execution in database if job has an ID
-                if (isset($job['uuid'])) {
-                    $this->recordJobExecution($job['uuid'], true, $result);
-                }
-                $results[] = ['job' => $name, 'ok' => true, 'error' => null];
-            } catch (\Throwable $e) {
-                $this->log('Error in scheduled job', 'error', ['job' => $name, 'error' => $e->getMessage()]);
-
-                // Record execution error in database
-                if (isset($job['uuid'])) {
-                    $this->recordJobExecution($job['uuid'], false, $e->getMessage());
-                }
-                $results[] = ['job' => $name, 'ok' => false, 'error' => $e->getMessage()];
-            }
+            $results[] = $this->resultEntry($job, $this->runOne($job));
         }
 
         return $results;
     }
 
     /**
-     * Run a single job by name or UUID
+     * Run a single job by name or UUID (the first match), under its lock.
      *
      * @param string $identifier Job name or UUID
-     * @return mixed|null Result of job execution or null if job not found
+     * @return mixed|null Result of job execution, or null if the job isn't found or is already running
+     * @throws \Throwable the run's failure; for a task failure, the task's own throwable
      */
     public function runJob(string $identifier): mixed
     {
         // Find the job by name or UUID
         foreach ($this->jobs as $job) {
             if ($job['name'] === $identifier || ($job['uuid'] ?? '') === $identifier) {
-                try {
-                    $result = call_user_func($job['callback']);
-
-                    // Record execution in database if job has a UUID
-                    if (isset($job['uuid'])) {
-                        $this->recordJobExecution($job['uuid'], true, $result);
-                    }
-
-                    return $result;
-                } catch (\Throwable $e) {
-                    $this->log(
-                        'Error in scheduled job',
-                        'error',
-                        ['job' => $job['name'], 'error' => $e->getMessage()]
-                    );
-
-                    // Record execution error in database if job has a UUID
-                    if (isset($job['uuid'])) {
-                        $this->recordJobExecution($job['uuid'], false, $e->getMessage());
-                    }
-
-                    throw $e; // Re-throw for higher-level handling
+                $outcome = $this->runOne($job);
+                if ($outcome['throwable'] !== null) {
+                    throw $outcome['throwable']; // Re-throw for higher-level handling
                 }
+
+                return $outcome['result'];
             }
         }
 
