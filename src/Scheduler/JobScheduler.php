@@ -6,11 +6,14 @@ use Cron\CronExpression;
 use DateTime;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
+use Glueful\Events\Scheduler\ScheduledJobFailed;
+use Glueful\Events\Scheduler\ScheduledJobSucceeded;
 use Glueful\Helpers\Utils;
 use Glueful\Lock\LockManagerInterface;
 use Glueful\Logging\FrameworkLogger;
 use Glueful\Queue\JobHandlerResolver;
 use Glueful\Queue\QueuePayloadSigner;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Lock\Exception\LockConflictedException;
 
 /**
@@ -78,13 +81,23 @@ class JobScheduler
 
     private ?ApplicationContext $context;
 
+    /** PSR-14 dispatcher for run outcome events; null dispatches nothing */
+    private ?EventDispatcherInterface $events;
+
+    /** @var list<array<string, mixed>> Rows loadJobsFromDatabase() read (all, enabled or not) */
+    private array $storedRows = [];
+
     /**
      * Constructor
      */
-    public function __construct(?LockManagerInterface $lockManager = null, ?ApplicationContext $context = null)
-    {
+    public function __construct(
+        ?LockManagerInterface $lockManager = null,
+        ?ApplicationContext $context = null,
+        ?EventDispatcherInterface $events = null
+    ) {
         $this->context = $context;
         $this->db = Connection::fromContext($this->context);
+        $this->events = $events ?? $this->getEventDispatcherFromContainer();
 
         // Get lock manager from container if not provided
         if ($lockManager !== null) {
@@ -93,12 +106,90 @@ class JobScheduler
             $this->lockManager = $this->getLockManagerFromContainer();
         }
 
-        // Schema is owned by the core 'glueful/framework:scheduler' migration (registered when
-        // schedule.database_store is true). No lazy runtime DDL — run `php glueful migrate:run`.
+        // Schema is owned by the core 'glueful/framework:scheduler' migration (always registered).
+        // No lazy runtime DDL — run `php glueful migrate:run`. schedule.database_store only controls
+        // whether the scheduler reads and writes the table.
         $this->loadJobsFromDatabase();
+        $this->loadCoreJobsFromConfig();
+        $this->warnSharedStoredIds();
+    }
 
-         // Register core jobs from config file
-         $this->loadCoreJobsFromConfig();
+    /**
+     * Whether the database store is on. Only an explicit false turns it off.
+     */
+    private static function storeEnabled(?ApplicationContext $context): bool
+    {
+        return $context === null || config($context, 'schedule.database_store', true) !== false;
+    }
+
+    /**
+     * Every scheduled_jobs row (enabled or not), oldest first within a name.
+     *
+     * @return list<array<string, mixed>>
+     * @throws \Throwable when the rows can't be read
+     */
+    private static function readStoredRows(Connection $db): array
+    {
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $db->table('scheduled_jobs')
+            ->select(['*'])
+            ->orderBy('name', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        return $rows;
+    }
+
+    /**
+     * The `schedule.jobs` entries from the app's schedule config file.
+     *
+     * @param \Closure(string, array<string, mixed>): void|null $warn Told about a malformed file
+     * @return array<int, mixed>
+     */
+    private static function readConfigEntries(?ApplicationContext $context, ?\Closure $warn = null): array
+    {
+        $configFile = $context !== null
+            ? config_path($context, 'schedule.php')
+            : 'config/schedule.php';
+        if (!file_exists($configFile)) {
+            return [];
+        }
+
+        $coreJobs = require $configFile;
+        if (!is_array($coreJobs) || !isset($coreJobs['jobs']) || !is_array($coreJobs['jobs'])) {
+            if ($warn !== null) {
+                $warn('Invalid schedule configuration format', ['file' => $configFile]);
+            }
+            return [];
+        }
+
+        return $coreJobs['jobs'];
+    }
+
+    /**
+     * Every task the scheduler would run, with its stable id, without running or writing anything.
+     *
+     * Runs the same resolution as the constructor but never calls registerInDatabase(): only
+     * SELECTs reach the database.
+     *
+     * Static, so it reflects the framework's own loading: a subclass's override of
+     * {@see loadJobsFromDatabase()} does not change what it lists.
+     *
+     * @return list<ResolvedJob>
+     * @throws \RuntimeException when the store is on but its rows can't be read
+     */
+    public static function inventory(ApplicationContext $context): array
+    {
+        $rows = null;
+        if (self::storeEnabled($context)) {
+            try {
+                $rows = self::readStoredRows(Connection::fromContext($context));
+            } catch (\Throwable $e) {
+                throw new \RuntimeException('Failed to read scheduled jobs: ' . $e->getMessage(), 0, $e);
+            }
+        }
+
+        return ScheduleResolver::resolve($rows, self::readConfigEntries($context));
     }
 
     private function getLockManagerFromContainer(): ?LockManagerInterface
@@ -116,22 +207,70 @@ class JobScheduler
         }
     }
 
+    private function getEventDispatcherFromContainer(): ?EventDispatcherInterface
+    {
+        if ($this->context === null || !function_exists('container')) {
+            return null;
+        }
+
+        try {
+            $container = container($this->context);
+            if (!$container->has(EventDispatcherInterface::class)) {
+                return null;
+            }
+            $dispatcher = $container->get(EventDispatcherInterface::class);
+            return $dispatcher instanceof EventDispatcherInterface ? $dispatcher : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     /**
      * Register a new job with a schedule.
      *
      * @param string   $schedule  Cron expression (e.g., '* * * * *', '@daily')
      * @param callable $callback  Function to execute
      * @param string   $name      Job name
+     * @param string|null $id     Stable id key; the task id is `mem:{id}`, defaulting to the name
      */
-    public function register(string $schedule, callable $callback, string $name = ''): void
+    public function register(string $schedule, callable $callback, string $name = '', ?string $id = null): void
     {
         $jobName = $name !== '' ? $name : 'job_' . count($this->jobs);
+        $taskId = ScheduleResolver::memoryId($id !== null && $id !== '' ? $id : $jobName);
 
         $this->jobs[] = [
+            'id' => $taskId,
+            'ambiguous' => false,
             'name' => $jobName,
             'schedule' => $schedule,
             'callback' => $callback,
         ];
+
+        $this->refreshAmbiguity($taskId, true);
+    }
+
+    /**
+     * Set `ambiguous` on every loaded job with this task id (`mem:` or `db:`, the latter from
+     * duplicate stored rows): true when more than one has it.
+     * With `$warn`, a shared id logs a `Scheduled jobs share an id` warning.
+     */
+    private function refreshAmbiguity(string $taskId, bool $warn): void
+    {
+        $sharing = [];
+        foreach ($this->jobs as $job) {
+            if (($job['id'] ?? null) === $taskId) {
+                $sharing[] = (string) $job['name'];
+            }
+        }
+        $repeated = count($sharing) > 1;
+        foreach ($this->jobs as $i => $job) {
+            if (($job['id'] ?? null) === $taskId) {
+                $this->jobs[$i]['ambiguous'] = $repeated;
+            }
+        }
+        if ($repeated && $warn) {
+            $this->log('Scheduled jobs share an id', 'warning', ['id' => $taskId, 'names' => $sharing]);
+        }
     }
 
     /**
@@ -154,6 +293,66 @@ class JobScheduler
         string $handlerClass,
         array $parameters = []
     ): string {
+        [$uuid, $enabled, $nextRunTime, $encoded] = $this->upsertRow($name, $schedule, $handlerClass, $parameters);
+
+        // Replace whatever loadJobsFromDatabase() put in memory for this name (the row and any
+        // duplicates) with the one current registration.
+        $this->removeJobsNamed($name);
+        if ($enabled) {
+            $this->jobs[] = [
+                'id' => ScheduleResolver::storedId($name),
+                'ambiguous' => false,
+                'uuid' => $uuid,
+                'name' => $name,
+                'schedule' => $schedule,
+                'callback' => $this->databaseJobCallback([
+                    'name' => $name,
+                    'schedule' => $schedule,
+                    'handler_class' => $handlerClass,
+                    'parameters' => $encoded,
+                ]),
+                'next_run' => $nextRunTime,
+                'from_database' => true,
+            ];
+        }
+
+        return $uuid;
+    }
+
+    /**
+     * Drop every in-memory job with this name; with `$storedOnly`, only the ones loaded from
+     * stored rows (`from_database`). A removed job may have shared its id with one that stays:
+     * that one's `ambiguous` flag is recomputed.
+     */
+    private function removeJobsNamed(string $name, bool $storedOnly = false): void
+    {
+        $removedIds = [];
+        $kept = [];
+        foreach ($this->jobs as $job) {
+            if (
+                ($job['name'] ?? null) === $name
+                && (!$storedOnly || ($job['from_database'] ?? false) === true)
+            ) {
+                $removedIds[(string) ($job['id'] ?? '')] = true;
+                continue;
+            }
+            $kept[] = $job;
+        }
+        $this->jobs = $kept;
+        foreach (array_keys($removedIds) as $removedId) {
+            $this->refreshAmbiguity((string) $removedId, false);
+        }
+    }
+
+    /**
+     * Write the row for a persistent job (insert, or update in place) and collapse duplicate rows.
+     * Touches no in-memory state.
+     *
+     * @param array<string, mixed> $parameters
+     * @return array{0: string, 1: bool, 2: string, 3: string} uuid, is_enabled, next_run, encoded parameters
+     */
+    private function upsertRow(string $name, string $schedule, string $handlerClass, array $parameters): array
+    {
         $now = date('Y-m-d H:i:s');
         $nextRunTime = (new CronExpression($schedule))->getNextRunDate()->format('Y-m-d H:i:s');
         $encoded = (new QueuePayloadSigner($this->context))
@@ -204,29 +403,7 @@ class JobScheduler
             ]);
         }
 
-        // Replace whatever loadJobsFromDatabase() put in memory for this name (the row and any
-        // duplicates) with the one current registration.
-        $this->jobs = array_values(array_filter(
-            $this->jobs,
-            static fn (array $job): bool => ($job['name'] ?? null) !== $name
-        ));
-        if ($enabled) {
-            $this->jobs[] = [
-                'uuid' => $uuid,
-                'name' => $name,
-                'schedule' => $schedule,
-                'callback' => $this->databaseJobCallback([
-                    'name' => $name,
-                    'schedule' => $schedule,
-                    'handler_class' => $handlerClass,
-                    'parameters' => $encoded,
-                ]),
-                'next_run' => $nextRunTime,
-                'from_database' => true,
-            ];
-        }
-
-        return $uuid;
+        return [$uuid, $enabled, $nextRunTime, $encoded];
     }
 
     /**
@@ -286,32 +463,77 @@ class JobScheduler
     }
 
     /**
-     * Load jobs from database into memory
+     * Load the stored rows: remember them for resolution and put the enabled ones in memory.
+     * Does nothing when `schedule.database_store` is off.
+     *
+     * Enabled rows that share a name (duplicates an earlier release inserted, with no persistent
+     * config entry to collapse them) share the id `db:{name}`: each is marked `ambiguous`, and once
+     * the config is loaded the constructor logs a `Scheduled jobs share an id` warning for each id
+     * still shared, as {@see register()} does for in-memory ids.
+     *
+     * A subclass may override this to control which stored tasks are loaded. Every job it pushes
+     * onto `$this->jobs` must carry `id` (`db:{name}`) and `ambiguous`. {@see inventory()} is static
+     * and does not see such an override: it reflects the framework's own loading.
      */
     protected function loadJobsFromDatabase(): void
     {
-        try {
-            $dbJobs = $this->db->table('scheduled_jobs')
-                ->select(['*'])
-                ->where('is_enabled', 1)
-                ->orderBy('name', 'ASC')
-                ->get();
+        if (!self::storeEnabled($this->context)) {
+            return;
+        }
 
-            foreach ($dbJobs as $job) {
-                $this->jobs[] = [
-                    'uuid' => $job['uuid'],
-                    'name' => $job['name'],
-                    'schedule' => $job['schedule'],
-                    'callback' => $this->databaseJobCallback($job),
-                    'next_run' => $job['next_run'],
-                    'from_database' => true
-                ];
-            }
+        try {
+            $this->storedRows = self::readStoredRows($this->db);
         } catch (\Exception $e) {
             FrameworkLogger::for($this->context)->warning(
                 'Failed to load scheduled jobs from database',
                 ['error' => $e->getMessage()]
             );
+            return;
+        }
+
+        foreach ($this->storedRows as $job) {
+            if (!(bool) $job['is_enabled']) {
+                continue;
+            }
+            $this->jobs[] = [
+                'id' => ScheduleResolver::storedId((string) $job['name']),
+                'ambiguous' => false,
+                'uuid' => $job['uuid'],
+                'name' => $job['name'],
+                'schedule' => $job['schedule'],
+                'callback' => $this->databaseJobCallback($job),
+                'next_run' => $job['next_run'],
+                'from_database' => true
+            ];
+        }
+
+        $storedIds = [];
+        foreach ($this->jobs as $job) {
+            if (($job['from_database'] ?? false) === true) {
+                $storedIds[(string) $job['id']] = true;
+            }
+        }
+        foreach (array_keys($storedIds) as $storedId) {
+            // No warning yet: a persistent config entry may still collapse the duplicates
+            // (registerInDatabase()); the constructor warns about the ids still shared after it.
+            $this->refreshAmbiguity((string) $storedId, false);
+        }
+    }
+
+    /**
+     * Warn once per stored id that more than one loaded task still shares.
+     */
+    private function warnSharedStoredIds(): void
+    {
+        $sharing = [];
+        foreach ($this->jobs as $job) {
+            $id = (string) ($job['id'] ?? '');
+            if (str_starts_with($id, 'db:') && ($job['ambiguous'] ?? false) === true) {
+                $sharing[$id][] = (string) $job['name'];
+            }
+        }
+        foreach ($sharing as $id => $names) {
+            $this->log('Scheduled jobs share an id', 'warning', ['id' => $id, 'names' => $names]);
         }
     }
 
@@ -373,7 +595,11 @@ class JobScheduler
      * A failing job does not stop the others: each failure is logged and recorded against the
      * job (executeJob() does both), and the tick moves on to the next due job.
      *
-     * @return list<array{job: string, ok: bool, error: string|null}> One entry per due job
+     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}> One
+     *     entry per due job. A skipped job keeps ok true; its `reason` is `already_running` (a
+     *     lock conflict) or `not_run` (the lock manager returned without running it). Entries
+     *     that were not skipped have no `reason`.
      */
     public function runDueJobs(): array
     {
@@ -384,62 +610,250 @@ class JobScheduler
             if (!(new CronExpression($job['schedule']))->isDue($now)) {
                 continue;
             }
-            $name = (string) ($job['name'] ?? 'unknown');
-            try {
-                $this->runJobWithLock($job);
-                $results[] = ['job' => $name, 'ok' => true, 'error' => null];
-            } catch (\Throwable $e) {
-                $results[] = ['job' => $name, 'ok' => false, 'error' => $e->getMessage()];
-            }
+            $results[] = $this->resultEntry($job, $this->runOne($job));
         }
 
         return $results;
     }
 
     /**
-     * Run a job with distributed locking to prevent concurrent executions
+     * Run a job with distributed locking to prevent concurrent executions.
      *
      * @param array<string, mixed> $job Job configuration array
      * @return mixed Job execution result or null if lock cannot be acquired
+     * @throws \Throwable the run's failure (the task's own throwable when the task failed)
      */
     protected function runJobWithLock(array $job): mixed
     {
-        $jobName = $job['name'] ?? 'unknown';
-        $lockResource = "scheduler:job:{$jobName}";
-        $lockTtl = 3600.0; // 1 hour max execution time
+        $outcome = $this->runOne($job);
+        if ($outcome['throwable'] !== null) {
+            throw $outcome['throwable'];
+        }
 
-        // Skip if no lock manager available
+        return $outcome['result'];
+    }
+
+    /**
+     * The one execution path for due, forced and single runs.
+     *
+     * Takes the task's lock (when a lock manager is available), runs it through executeJob(), and
+     * once the lock is released dispatches exactly one ScheduledJobSucceeded or ScheduledJobFailed.
+     * A lock conflict before the task started is a skip and dispatches nothing, as is a lock
+     * manager that returns without running the task (logged as a warning).
+     *
+     * `Lock error for scheduled job` and its "Lock error: ..." job_executions row mean the lock
+     * itself failed (acquire or release); a task that throws is logged and recorded once, by
+     * executeJob().
+     *
+     * `throwable` is the original object: for a `run` failure the task's own throwable (never a
+     * release exception that replaced it), for `acquire` and `release` the caught throwable.
+     *
+     * A skip carries `reason`: `already_running` or `not_run`.
+     *
+     * @param array<string, mixed> $job Job configuration array
+     * @return array{ok: bool, error: string|null, skipped: bool, result: mixed,
+     *     throwable: \Throwable|null, reason?: string}
+     */
+    protected function runOne(array $job): array
+    {
+        $jobName = $job['name'] ?? 'unknown';
+        // Set inside the lock callback: whether the task started, and its own throwable if any.
+        $run = new class {
+            public bool $started = false;
+            public ?\Throwable $taskError = null;
+        };
+        $task = function () use ($job, $run): mixed {
+            $run->started = true;
+            try {
+                return $this->executeJob($job);
+            } catch (\Throwable $e) {
+                $run->taskError = $e;
+                throw $e;
+            }
+        };
+
+        $startedAt = new \DateTimeImmutable();
+        $clock = hrtime(true);
+        $result = null;
+        $caught = null;
+
         if ($this->lockManager === null) {
             $this->log(
                 'No lock manager available, running scheduled job without locking',
                 'warning',
                 ['job' => $jobName]
             );
-            return $this->executeJob($job);
+            try {
+                $result = $task();
+            } catch (\Throwable $e) {
+                $caught = $e;
+            }
+        } else {
+            try {
+                $result = $this->lockManager->executeWithLock(
+                    "scheduler:job:{$jobName}",
+                    function () use ($task, $jobName): mixed {
+                        $this->log('Acquired lock for scheduled job', 'debug', ['job' => $jobName]);
+                        return $task();
+                    },
+                    3600.0 // 1 hour max execution time
+                );
+            } catch (\Throwable $e) {
+                $caught = $e;
+                if ($e instanceof LockConflictedException && !$run->started) {
+                    $this->log(
+                        'Scheduled job is already running on another process; skipping',
+                        'info',
+                        ['job' => $jobName]
+                    );
+                } elseif ($e !== $run->taskError) {
+                    // The lock itself failed (acquire or release). The task's own failure is not a
+                    // lock error: executeJob() has already logged and recorded it.
+                    $this->log(
+                        'Lock error for scheduled job',
+                        'error',
+                        ['job' => $jobName, 'error' => $e->getMessage()]
+                    );
+
+                    // Record the error if job has a UUID
+                    if (isset($job['uuid'])) {
+                        $this->recordJobExecution($job['uuid'], false, "Lock error: " . $e->getMessage());
+                    }
+                }
+            }
+
+            if ($caught === null && !$run->started) {
+                // No conflict, no error, and the task never ran: nothing happened, so it's a skip.
+                $this->log(
+                    'Scheduled job did not run: the lock manager returned without running it',
+                    'warning',
+                    ['job' => $jobName]
+                );
+
+                return [
+                    'ok' => true,
+                    'error' => null,
+                    'skipped' => true,
+                    'result' => null,
+                    'throwable' => null,
+                    'reason' => 'not_run',
+                ];
+            }
+        }
+
+        $finishedAt = new \DateTimeImmutable();
+        $durationMs = round((hrtime(true) - $clock) / 1e6, 2);
+        $started = $run->started;
+        $taskError = $run->taskError;
+
+        if ($caught instanceof LockConflictedException && !$started) {
+            return [
+                'ok' => true,
+                'error' => null,
+                'skipped' => true,
+                'result' => null,
+                'throwable' => null,
+                'reason' => 'already_running',
+            ];
+        }
+
+        $phase = null;
+        $failure = null;
+        $releaseError = null;
+        if ($taskError !== null) {
+            $phase = ScheduledJobFailed::PHASE_RUN;
+            $failure = $taskError;
+            if ($caught !== null && $caught !== $taskError) {
+                $releaseError = $caught->getMessage();
+            }
+        } elseif ($caught !== null) {
+            $phase = $started ? ScheduledJobFailed::PHASE_RELEASE : ScheduledJobFailed::PHASE_ACQUIRE;
+            $failure = $caught;
+        }
+
+        $id = (string) ($job['id'] ?? '');
+        $name = (string) $jobName;
+        $schedule = (string) ($job['schedule'] ?? '');
+        $ambiguous = (bool) ($job['ambiguous'] ?? false);
+
+        if ($failure === null) {
+            $this->dispatchOutcome(new ScheduledJobSucceeded(
+                $id,
+                $name,
+                $schedule,
+                $ambiguous,
+                $startedAt,
+                $finishedAt,
+                $durationMs
+            ), $name);
+
+            return ['ok' => true, 'error' => null, 'skipped' => false, 'result' => $result, 'throwable' => null];
+        }
+
+        $this->dispatchOutcome(new ScheduledJobFailed(
+            $id,
+            $name,
+            $schedule,
+            $ambiguous,
+            $startedAt,
+            $finishedAt,
+            $durationMs,
+            (string) $phase,
+            $failure->getMessage(),
+            $failure::class,
+            $releaseError
+        ), $name);
+
+        return [
+            'ok' => false,
+            'error' => $failure->getMessage(),
+            'skipped' => false,
+            'result' => null,
+            'throwable' => $failure,
+        ];
+    }
+
+    /**
+     * Dispatch a run's outcome event. A throwing listener is logged and never changes the run.
+     */
+    private function dispatchOutcome(object $event, string $jobName): void
+    {
+        if ($this->events === null) {
+            return;
         }
 
         try {
-            return $this->lockManager->executeWithLock($lockResource, function () use ($job, $jobName) {
-                $this->log('Acquired lock for scheduled job', 'debug', ['job' => $jobName]);
-                return $this->executeJob($job);
-            }, $lockTtl);
-        } catch (LockConflictedException $e) {
-            $this->log(
-                'Scheduled job is already running on another process; skipping',
-                'info',
-                ['job' => $jobName]
-            );
-            return null;
+            $this->events->dispatch($event);
         } catch (\Throwable $e) {
-            $this->log('Lock error for scheduled job', 'error', ['job' => $jobName, 'error' => $e->getMessage()]);
-
-            // Record the error if job has a UUID
-            if (isset($job['uuid'])) {
-                $this->recordJobExecution($job['uuid'], false, "Lock error: " . $e->getMessage());
-            }
-
-            throw $e;
+            $this->log(
+                'Scheduled job outcome listener failed',
+                'error',
+                ['job' => $jobName, 'event' => $event::class, 'error' => $e->getMessage()]
+            );
         }
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     * @param array{ok: bool, error: string|null, skipped: bool, result: mixed,
+     *     throwable: \Throwable|null, reason?: string} $outcome
+     * @return array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}
+     */
+    private function resultEntry(array $job, array $outcome): array
+    {
+        $entry = [
+            'job' => (string) ($job['name'] ?? 'unknown'),
+            'ok' => $outcome['ok'],
+            'error' => $outcome['error'],
+            'skipped' => $outcome['skipped'],
+        ];
+        if ($outcome['skipped']) {
+            // A subclass's runOne() may report a skip without a reason: treat it as a conflict.
+            $entry['reason'] = ($outcome['reason'] ?? null) === 'not_run' ? 'not_run' : 'already_running';
+        }
+
+        return $entry;
     }
 
     /**
@@ -478,166 +892,251 @@ class JobScheduler
     }
 
     /**
-     * Run all registered jobs manually (ignoring schedule).
+     * Run all registered jobs manually (ignoring schedule), each under its lock: a job already
+     * running elsewhere is skipped rather than run twice.
      *
-     * @return list<array{job: string, ok: bool, error: string|null}> One entry per job
+     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}> One
+     *     entry per job; `reason` as for {@see runDueJobs()}
      */
     public function runAllJobs(): array
     {
         $results = [];
         foreach ($this->jobs as $job) {
-            $name = (string) ($job['name'] ?? 'unknown');
-            try {
-                $result = call_user_func($job['callback']);
-                $this->log('Executed scheduled job', 'info', ['job' => $name]);
-
-                // Record execution in database if job has an ID
-                if (isset($job['uuid'])) {
-                    $this->recordJobExecution($job['uuid'], true, $result);
-                }
-                $results[] = ['job' => $name, 'ok' => true, 'error' => null];
-            } catch (\Throwable $e) {
-                $this->log('Error in scheduled job', 'error', ['job' => $name, 'error' => $e->getMessage()]);
-
-                // Record execution error in database
-                if (isset($job['uuid'])) {
-                    $this->recordJobExecution($job['uuid'], false, $e->getMessage());
-                }
-                $results[] = ['job' => $name, 'ok' => false, 'error' => $e->getMessage()];
-            }
+            $results[] = $this->resultEntry($job, $this->runOne($job));
         }
 
         return $results;
     }
 
     /**
-     * Run a single job by name or UUID
+     * Run a single job by name, UUID or task id (the first match), under its lock.
      *
-     * @param string $identifier Job name or UUID
-     * @return mixed|null Result of job execution or null if job not found
+     * @param string $identifier Job name, UUID or task id
+     * @return mixed|null Result of job execution, or null if the job isn't found or is already running
+     * @throws \Throwable the run's failure; for a task failure, the task's own throwable
      */
     public function runJob(string $identifier): mixed
     {
         // Find the job by name or UUID
         foreach ($this->jobs as $job) {
-            if ($job['name'] === $identifier || ($job['uuid'] ?? '') === $identifier) {
-                try {
-                    $result = call_user_func($job['callback']);
-
-                    // Record execution in database if job has a UUID
-                    if (isset($job['uuid'])) {
-                        $this->recordJobExecution($job['uuid'], true, $result);
-                    }
-
-                    return $result;
-                } catch (\Throwable $e) {
-                    $this->log(
-                        'Error in scheduled job',
-                        'error',
-                        ['job' => $job['name'], 'error' => $e->getMessage()]
-                    );
-
-                    // Record execution error in database if job has a UUID
-                    if (isset($job['uuid'])) {
-                        $this->recordJobExecution($job['uuid'], false, $e->getMessage());
-                    }
-
-                    throw $e; // Re-throw for higher-level handling
+            if (
+                $job['name'] === $identifier
+                || ($job['uuid'] ?? '') === $identifier
+                || ($job['id'] ?? '') === $identifier
+            ) {
+                $outcome = $this->runOne($job);
+                if ($outcome['throwable'] !== null) {
+                    throw $outcome['throwable']; // Re-throw for higher-level handling
                 }
+
+                return $outcome['result'];
             }
         }
 
         return null; // Job not found
     }
 
-    public function loadCoreJobsFromConfig(): void
+    /**
+     * Find the one task whose id is `$id` without running it; the checks {@see runJobById()} makes.
+     *
+     * @return array<string, mixed> The task
+     * @throws \InvalidArgumentException when no task has the id, or more than one does
+     */
+    public function resolveJobId(string $id): array
     {
-        $configFile = $this->context !== null
-            ? config_path($this->context, 'schedule.php')
-            : 'config/schedule.php';
-        if (!file_exists($configFile)) {
-            return;
+        $matches = [];
+        foreach ($this->jobs as $job) {
+            if (($job['id'] ?? null) === $id) {
+                $matches[] = $job;
+            }
         }
 
+        if ($matches === []) {
+            throw new \InvalidArgumentException("No scheduled task has the id {$id}.");
+        }
+
+        if (count($matches) > 1) {
+            $names = implode(
+                ', ',
+                array_map(static fn(array $job): string => (string) ($job['name'] ?? 'unknown'), $matches)
+            );
+            throw new \InvalidArgumentException(
+                "Scheduled task id {$id} is shared by more than one task ({$names}). Give each an explicit id."
+            );
+        }
+
+        return $matches[0];
+    }
+
+    /**
+     * Run the one task whose id is `$id`, under its lock, through the same path as due and forced runs.
+     *
+     * Strict: `$id` is compared only with each task's `id` (`db:{name}` or `mem:{key}`), never with
+     * its name or uuid. Unlike {@see runJob()}, a task failure is returned, not thrown.
+     *
+     * @param string $id Task id, e.g. `db:cleanup` or `mem:nightly`
+     * @return array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}
+     *     `reason` as for {@see runDueJobs()}
+     * @throws \InvalidArgumentException when no task has the id, or more than one does
+     */
+    public function runJobById(string $id): array
+    {
+        $job = $this->resolveJobId($id);
+
+        return $this->resultEntry($job, $this->runOne($job));
+    }
+
+    /**
+     * Load the scheduled tasks: the stored rows (when the database store is on) and the
+     * `schedule.jobs` config entries, resolved through {@see ScheduleResolver} and registered.
+     *
+     * With `schedule.database_store` off no row is read and a `persistence => true` entry runs in
+     * memory (one warning per entry).
+     */
+    public function loadCoreJobsFromConfig(): void
+    {
+        $storeOn = self::storeEnabled($this->context);
+
+        $rows = $storeOn ? $this->storedRows : null;
+
         try {
-            $coreJobs = require $configFile;
-            if (!isset($coreJobs['jobs']) || !is_array($coreJobs['jobs'])) {
-                $this->log('Invalid schedule configuration format', 'warning', ['file' => $configFile]);
-                return;
+            $entries = self::readConfigEntries(
+                $this->context,
+                fn (string $message, array $ctx) => $this->log($message, 'warning', $ctx)
+            );
+            $this->logSkippedEntries($entries);
+
+            foreach (ScheduleResolver::resolve($rows, $entries) as $resolved) {
+                $this->applyResolvedJob($resolved, $storeOn);
             }
-            // error_log('Core jobs: ' . json_encode($coreJobs['jobs']));
-            foreach ($coreJobs['jobs'] as $job) {
-                // A job declared `enabled => false` (typically an env switch) never runs.
-                if (isset($job['enabled']) && (bool) $job['enabled'] === false) {
-                    continue;
-                }
-
-                // Skip jobs with missing required fields
-                if (!isset($job['name']) || !isset($job['schedule']) || !isset($job['handler_class'])) {
-                    $this->log(
-                        'Skipping scheduled job with missing required fields',
-                        'warning',
-                        ['job' => $job['name'] ?? 'unnamed']
-                    );
-                    continue;
-                }
-
-                // Validate handler class existence
-                if (!class_exists($job['handler_class'])) {
-                    $this->log(
-                        'Skipping scheduled job: handler class not found',
-                        'warning',
-                        ['job' => $job['name'], 'handler' => $job['handler_class']]
-                    );
-                    continue;
-                }
-
-                // Register based on persistence flag
-                $isPersistent = (bool) ($job['persistence'] ?? false);
-                if ($isPersistent) {
-                    $this->registerInDatabase(
-                        $job['name'],
-                        $job['schedule'],
-                        $job['handler_class'],
-                        $job['parameters'] ?? []
-                    );
-                    // $this->log("Registered persistent job: {$job['name']}", 'info');
-                } else {
-                    // In-memory job: resolve and run the handler exactly as a database job is run
-                    // (JobInterface required, the application context handed over). The parameters
-                    // come from the app's own config file, so no payload signature is involved.
-                    // Static for the same reason as databaseJobCallback(): no cycle through $this.
-                    $context = $this->context;
-                    $this->register($job['schedule'], static function () use ($job, $context) {
-                        $handlerClass = (string) $job['handler_class'];
-                        $parameters = (array) ($job['parameters'] ?? []);
-
-                        try {
-                            $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $context);
-                        } catch (\Throwable $e) {
-                            throw new \RuntimeException(
-                                "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
-                                0,
-                                $e
-                            );
-                        }
-
-                        if (method_exists($handler, 'handle')) {
-                            return $handler->handle($parameters);
-                        }
-
-                        throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
-                    }, $job['name']);
-                }
+            if ($rows !== null) {
+                $this->refreshDisabledPersistentRows($rows, $entries);
             }
-            // error_log('Core jobs loaded successfully:'.json_encode($coreJobs['jobs']));
         } catch (\Exception $e) {
             $this->log('Failed to load scheduled jobs from config', 'error', ['error' => $e->getMessage()]);
         }
     }
 
     /**
-     * Get all registered jobs.
+     * Log the config entries the resolver skips, as the loader always did.
+     *
+     * @param array<int, mixed> $entries
+     */
+    private function logSkippedEntries(array $entries): void
+    {
+        foreach ($entries as $job) {
+            if (!ScheduleResolver::isActiveEntry($job)) {
+                continue;
+            }
+            if (!ScheduleResolver::hasRequiredFields($job)) {
+                $this->log(
+                    'Skipping scheduled job with missing required fields',
+                    'warning',
+                    ['job' => $job['name'] ?? 'unnamed']
+                );
+            } elseif (!ScheduleResolver::handlerExists($job)) {
+                $this->log(
+                    'Skipping scheduled job: handler class not found',
+                    'warning',
+                    ['job' => $job['name'], 'handler' => $job['handler_class']]
+                );
+            }
+        }
+    }
+
+    /**
+     * A persistent entry whose row is disabled isn't runnable (the resolver excludes it), but its
+     * row still follows the config: schedule, handler and parameters refresh, is_enabled stays.
+     * Later duplicate rows of that name are removed (as registerInDatabase() does) and so are the
+     * jobs loadJobsFromDatabase() made from them, even enabled ones: the first row decides.
+     * In-memory entries of the same name are left alone.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param array<int, mixed> $entries
+     */
+    private function refreshDisabledPersistentRows(array $rows, array $entries): void
+    {
+        $firstRows = ScheduleResolver::firstRowsByName($rows);
+        foreach ($entries as $entry) {
+            if (
+                !ScheduleResolver::isUsableEntry($entry)
+                || !ScheduleResolver::isPersistentEntry($entry)
+                || !ScheduleResolver::isDisabledByRow($firstRows, (string) $entry['name'])
+            ) {
+                continue;
+            }
+            $this->upsertRow(
+                (string) $entry['name'],
+                (string) $entry['schedule'],
+                (string) $entry['handler_class'],
+                $entry['parameters'] ?? []
+            );
+            // Only the stored jobs: an in-memory entry of this name declared after the persistent
+            // one is still a task (the resolver keeps it), so it stays.
+            $this->removeJobsNamed((string) $entry['name'], true);
+        }
+    }
+
+    private function applyResolvedJob(ResolvedJob $resolved, bool $storeOn): void
+    {
+        $config = $resolved->config;
+
+        if ($config === null) {
+            // A stored row with no config entry: loadJobsFromDatabase() already registered it.
+            return;
+        }
+
+        if ($resolved->persist) {
+            $this->registerInDatabase(
+                $resolved->name,
+                $resolved->schedule,
+                (string) $config['handler_class'],
+                $config['parameters'] ?? []
+            );
+            return;
+        }
+
+        if (!$storeOn && (bool) ($config['persistence'] ?? false)) {
+            $this->log(
+                'Scheduled job persistence ignored: the database store is off',
+                'warning',
+                ['job' => $resolved->name]
+            );
+        }
+
+        // In-memory job: resolve and run the handler exactly as a database job is run
+        // (JobInterface required, the application context handed over). The parameters
+        // come from the app's own config file, so no payload signature is involved.
+        // Static for the same reason as databaseJobCallback(): no cycle through $this.
+        $context = $this->context;
+        $this->register($resolved->schedule, static function () use ($config, $context) {
+            $handlerClass = (string) $config['handler_class'];
+            $parameters = (array) ($config['parameters'] ?? []);
+
+            try {
+                $handler = JobHandlerResolver::resolve($handlerClass, $parameters, $context);
+            } catch (\Throwable $e) {
+                throw new \RuntimeException(
+                    "Refusing to run scheduled job handler {$handlerClass}: {$e->getMessage()}",
+                    0,
+                    $e
+                );
+            }
+
+            if (method_exists($handler, 'handle')) {
+                return $handler->handle($parameters);
+            }
+
+            throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
+        }, $resolved->name, $resolved->key);
+    }
+
+    /**
+     * Get all registered jobs. Each entry carries its stable `id` (`db:{name}` or `mem:{key}`) and
+     * `ambiguous` (another job shares the id: in-memory jobs with one key, or duplicate stored rows
+     * of one name).
      *
      * @return list<array<string, mixed>> List of jobs
      */

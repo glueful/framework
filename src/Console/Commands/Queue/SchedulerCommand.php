@@ -85,6 +85,12 @@ class SchedulerCommand extends BaseCommand
                  null,
                  InputOption::VALUE_REQUIRED,
                  'Filter jobs by status (enabled|disabled|running|failed)'
+             )
+             ->addOption(
+                 'job',
+                 null,
+                 InputOption::VALUE_REQUIRED,
+                 'Run only the task with this id (run action only), e.g. db:cleanup or mem:nightly'
              );
     }
 
@@ -93,6 +99,20 @@ class SchedulerCommand extends BaseCommand
         $this->initializeServices();
 
         $action = $input->getArgument('action');
+
+        $jobOption = $input->getOption('job');
+        if ($jobOption === '') {
+            $this->io->error('--job needs a task id.');
+            return self::FAILURE;
+        }
+        if ($action !== 'run' && $jobOption !== null) {
+            $this->io->error('--job can only be used with the run action');
+            return self::FAILURE;
+        }
+        if ($jobOption !== null && (bool) $input->getOption('force')) {
+            $this->io->error('--job and --force cannot be used together.');
+            return self::FAILURE;
+        }
 
         try {
             return match ($action) {
@@ -116,12 +136,22 @@ class SchedulerCommand extends BaseCommand
     {
         $lockManager = $this->getService(LockManagerInterface::class);
         // The booted context: config/schedule.php is resolved from it and every handler receives it.
-        $this->scheduler = new JobScheduler($lockManager, $this->getContext());
+        $this->scheduler = $this->createScheduler($lockManager);
+    }
+
+    protected function createScheduler(?LockManagerInterface $lockManager): JobScheduler
+    {
+        return new JobScheduler($lockManager, $this->getContext());
     }
 
     private function executeRun(InputInterface $input): int
     {
         $this->io->title('⏰ Running Scheduled Jobs');
+
+        $jobId = $input->getOption('job');
+        if (is_string($jobId)) {
+            return $this->runOneJob($jobId, (bool) $input->getOption('dry-run'));
+        }
 
         $dryRun = (bool) $input->getOption('dry-run');
         $force = (bool) $input->getOption('force');
@@ -151,19 +181,59 @@ class SchedulerCommand extends BaseCommand
     }
 
     /**
+     * Run the single task with this id; an unknown or ambiguous id is an error (exit 1).
+     */
+    private function runOneJob(string $jobId, bool $dryRun): int
+    {
+        try {
+            if ($dryRun === true) {
+                $this->scheduler->resolveJobId($jobId);
+                $this->io->warning('DRY RUN MODE - the job will not be executed');
+                $this->io->text("Would run task {$jobId}");
+                return self::SUCCESS;
+            }
+
+            $result = $this->scheduler->runJobById($jobId);
+        } catch (\InvalidArgumentException $e) {
+            $this->io->error($e->getMessage());
+            return self::FAILURE;
+        }
+
+        return $this->reportResults([$result], "Task {$jobId} completed");
+    }
+
+    /**
+     * Print one result line (✓, ✗, "already running" or "did not run"); false when the job failed.
+     *
+     * @param array{job: string, ok: bool, error: string|null, skipped?: bool, reason?: string} $result
+     */
+    private function printResultLine(array $result): bool
+    {
+        if (($result['skipped'] ?? false) === true) {
+            $this->io->text(($result['reason'] ?? null) === 'not_run'
+                ? "  – {$result['job']}: did not run (the lock manager did not run it)"
+                : "  – {$result['job']}: already running");
+            return true;
+        }
+        if ($result['ok']) {
+            $this->io->text("  ✓ {$result['job']}");
+            return true;
+        }
+        $this->io->text("  ✗ {$result['job']}: {$result['error']}");
+        return false;
+    }
+
+    /**
      * Print one line per job and fail the command when any job failed, so cron and CI see it.
      *
-     * @param list<array{job: string, ok: bool, error: string|null}> $results
+     * @param list<array{job: string, ok: bool, error: string|null, skipped?: bool, reason?: string}> $results
      */
     private function reportResults(array $results, string $successMessage): int
     {
         $failed = 0;
         foreach ($results as $result) {
-            if ($result['ok']) {
-                $this->io->text("  ✓ {$result['job']}");
-            } else {
+            if (!$this->printResultLine($result)) {
                 $failed++;
-                $this->io->text("  ✗ {$result['job']}: {$result['error']}");
             }
         }
 
@@ -222,9 +292,7 @@ class SchedulerCommand extends BaseCommand
                 $this->io->text(sprintf('[%s] Checking for due jobs...', date('H:i:s')));
 
                 foreach ($this->scheduler->runDueJobs() as $result) {
-                    $this->io->text($result['ok']
-                        ? "  ✓ {$result['job']}"
-                        : "  ✗ {$result['job']}: {$result['error']}");
+                    $this->printResultLine($result);
                 }
                 $this->io->text('Scheduler run completed');
 
@@ -386,7 +454,7 @@ class SchedulerCommand extends BaseCommand
                 break;
             case 'plain':
                 foreach ($jobs as $job) {
-                    $this->io->text("{$job['name']}: {$job['schedule']}");
+                    $this->io->text(sprintf('%s: %s (%s)', $job['name'], $job['schedule'], $job['id'] ?? ''));
                 }
                 break;
             default:
@@ -400,7 +468,7 @@ class SchedulerCommand extends BaseCommand
      */
     private function displayJobsTable(array $jobs): void
     {
-        $rows = [['Name', 'Schedule', 'Status', 'Last Run', 'Next Run']];
+        $rows = [['Id', 'Name', 'Schedule', 'Status', 'Last Run', 'Next Run']];
 
         foreach ($jobs as $job) {
             $enabled = is_bool($job['enabled'] ?? null) ? $job['enabled'] : true;
@@ -409,6 +477,7 @@ class SchedulerCommand extends BaseCommand
             $nextRun = $job['next_run'] ?? 'Calculating...';
 
             $rows[] = [
+                $job['id'] ?? '',
                 $job['name'],
                 $job['schedule'],
                 $status,

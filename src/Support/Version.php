@@ -13,15 +13,15 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.106.0';
+    public const VERSION = '1.107.0';
 
 
     /** Release code name */
-    public const NAME = 'Atik';
+    public const NAME = 'Atlas';
 
 
     /** Release date */
-    public const RELEASE_DATE = '2026-12-06';
+    public const RELEASE_DATE = '2026-12-08';
 
     /** Minimum required PHP version */
     public const MIN_PHP_VERSION = '8.3.0';
