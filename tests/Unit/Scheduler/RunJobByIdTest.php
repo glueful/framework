@@ -124,6 +124,20 @@ final class RunJobByIdTest extends TestCase
         $scheduler->resolveJobId('backup');
     }
 
+    public function testRunJobAlsoAcceptsATaskId(): void
+    {
+        $scheduler = new JobScheduler(null, $this->context);
+        $ran = 0;
+        $scheduler->register('* * * * *', static function () use (&$ran) {
+            $ran++;
+        }, 'backup', 'nightly');
+
+        $scheduler->runJob('mem:nightly');
+        self::assertSame(1, $ran);
+        $scheduler->runJob('backup');
+        self::assertSame(2, $ran);
+    }
+
     public function testAmbiguousIdIsRefused(): void
     {
         $scheduler = new JobScheduler(null, $this->context);

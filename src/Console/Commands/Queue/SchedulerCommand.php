@@ -101,7 +101,11 @@ class SchedulerCommand extends BaseCommand
         $action = $input->getArgument('action');
 
         $jobOption = $input->getOption('job');
-        if ($action !== 'run' && is_string($jobOption) && $jobOption !== '') {
+        if ($jobOption === '') {
+            $this->io->error('--job needs a task id.');
+            return self::FAILURE;
+        }
+        if ($action !== 'run' && $jobOption !== null) {
             $this->io->error('--job can only be used with the run action');
             return self::FAILURE;
         }
@@ -141,7 +145,7 @@ class SchedulerCommand extends BaseCommand
         $this->io->title('⏰ Running Scheduled Jobs');
 
         $jobId = $input->getOption('job');
-        if (is_string($jobId) && $jobId !== '') {
+        if (is_string($jobId)) {
             return $this->runOneJob($jobId, (bool) $input->getOption('dry-run'));
         }
 
@@ -195,6 +199,25 @@ class SchedulerCommand extends BaseCommand
     }
 
     /**
+     * Print one result line (✓, ✗ or "already running"); false when the job failed.
+     *
+     * @param array{job: string, ok: bool, error: string|null, skipped?: bool} $result
+     */
+    private function printResultLine(array $result): bool
+    {
+        if (($result['skipped'] ?? false) === true) {
+            $this->io->text("  – {$result['job']}: already running");
+            return true;
+        }
+        if ($result['ok']) {
+            $this->io->text("  ✓ {$result['job']}");
+            return true;
+        }
+        $this->io->text("  ✗ {$result['job']}: {$result['error']}");
+        return false;
+    }
+
+    /**
      * Print one line per job and fail the command when any job failed, so cron and CI see it.
      *
      * @param list<array{job: string, ok: bool, error: string|null, skipped?: bool}> $results
@@ -203,13 +226,8 @@ class SchedulerCommand extends BaseCommand
     {
         $failed = 0;
         foreach ($results as $result) {
-            if (($result['skipped'] ?? false) === true) {
-                $this->io->text("  – {$result['job']}: already running");
-            } elseif ($result['ok']) {
-                $this->io->text("  ✓ {$result['job']}");
-            } else {
+            if (!$this->printResultLine($result)) {
                 $failed++;
-                $this->io->text("  ✗ {$result['job']}: {$result['error']}");
             }
         }
 
@@ -268,9 +286,7 @@ class SchedulerCommand extends BaseCommand
                 $this->io->text(sprintf('[%s] Checking for due jobs...', date('H:i:s')));
 
                 foreach ($this->scheduler->runDueJobs() as $result) {
-                    $this->io->text($result['ok']
-                        ? "  ✓ {$result['job']}"
-                        : "  ✗ {$result['job']}: {$result['error']}");
+                    $this->printResultLine($result);
                 }
                 $this->io->text('Scheduler run completed');
 
@@ -432,7 +448,7 @@ class SchedulerCommand extends BaseCommand
                 break;
             case 'plain':
                 foreach ($jobs as $job) {
-                    $this->io->text("{$job['name']}: {$job['schedule']}");
+                    $this->io->text(sprintf('%s: %s (%s)', $job['name'], $job['schedule'], $job['id'] ?? ''));
                 }
                 break;
             default:
@@ -446,7 +462,7 @@ class SchedulerCommand extends BaseCommand
      */
     private function displayJobsTable(array $jobs): void
     {
-        $rows = [['Name', 'Schedule', 'Status', 'Last Run', 'Next Run']];
+        $rows = [['Id', 'Name', 'Schedule', 'Status', 'Last Run', 'Next Run']];
 
         foreach ($jobs as $job) {
             $enabled = is_bool($job['enabled'] ?? null) ? $job['enabled'] : true;
@@ -455,6 +471,7 @@ class SchedulerCommand extends BaseCommand
             $nextRun = $job['next_run'] ?? 'Calculating...';
 
             $rows[] = [
+                $job['id'] ?? '',
                 $job['name'],
                 $job['schedule'],
                 $status,

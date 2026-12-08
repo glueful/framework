@@ -788,9 +788,9 @@ class JobScheduler
     }
 
     /**
-     * Run a single job by name or UUID (the first match), under its lock.
+     * Run a single job by name, UUID or task id (the first match), under its lock.
      *
-     * @param string $identifier Job name or UUID
+     * @param string $identifier Job name, UUID or task id
      * @return mixed|null Result of job execution, or null if the job isn't found or is already running
      * @throws \Throwable the run's failure; for a task failure, the task's own throwable
      */
@@ -798,7 +798,11 @@ class JobScheduler
     {
         // Find the job by name or UUID
         foreach ($this->jobs as $job) {
-            if ($job['name'] === $identifier || ($job['uuid'] ?? '') === $identifier) {
+            if (
+                $job['name'] === $identifier
+                || ($job['uuid'] ?? '') === $identifier
+                || ($job['id'] ?? '') === $identifier
+            ) {
                 $outcome = $this->runOne($job);
                 if ($outcome['throwable'] !== null) {
                     throw $outcome['throwable']; // Re-throw for higher-level handling

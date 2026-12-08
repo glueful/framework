@@ -120,6 +120,29 @@ final class SchedulerCommandJobOptionTest extends TestCase
         self::assertSame([], JobSchedulerDouble::$ran);
     }
 
+    public function testEmptyJobOptionIsRefused(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(Command::FAILURE, $tester->execute(['action' => 'run', '--job' => '']));
+        self::assertStringContainsString('--job needs a task id.', $tester->getDisplay());
+        self::assertSame([], JobSchedulerDouble::$ran);
+
+        self::assertSame(Command::FAILURE, $tester->execute(['action' => 'list', '--job' => '']));
+        self::assertStringContainsString('--job needs a task id.', $tester->getDisplay());
+    }
+
+    public function testListShowsTaskIds(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['action' => 'list']));
+        self::assertStringContainsString('mem:nightly', $tester->getDisplay());
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['action' => 'list', '--output-format' => 'plain']));
+        self::assertStringContainsString('mem:nightly', $tester->getDisplay());
+    }
+
     public function testJobOptionIsRefusedOutsideRun(): void
     {
         $tester = $this->tester();
