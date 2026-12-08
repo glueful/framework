@@ -812,16 +812,12 @@ class JobScheduler
     }
 
     /**
-     * Run the one task whose id is `$id`, under its lock, through the same path as due and forced runs.
+     * Find the one task whose id is `$id` without running it; the checks {@see runJobById()} makes.
      *
-     * Strict: `$id` is compared only with each task's `id` (`db:{name}` or `mem:{key}`), never with
-     * its name or uuid. Unlike {@see runJob()}, a task failure is returned, not thrown.
-     *
-     * @param string $id Task id, e.g. `db:cleanup` or `mem:nightly`
-     * @return array{job: string, ok: bool, error: string|null, skipped: bool}
+     * @return array<string, mixed> The task
      * @throws \InvalidArgumentException when no task has the id, or more than one does
      */
-    public function runJobById(string $id): array
+    public function resolveJobId(string $id): array
     {
         $matches = [];
         foreach ($this->jobs as $job) {
@@ -844,7 +840,24 @@ class JobScheduler
             );
         }
 
-        return $this->resultEntry($matches[0], $this->runOne($matches[0]));
+        return $matches[0];
+    }
+
+    /**
+     * Run the one task whose id is `$id`, under its lock, through the same path as due and forced runs.
+     *
+     * Strict: `$id` is compared only with each task's `id` (`db:{name}` or `mem:{key}`), never with
+     * its name or uuid. Unlike {@see runJob()}, a task failure is returned, not thrown.
+     *
+     * @param string $id Task id, e.g. `db:cleanup` or `mem:nightly`
+     * @return array{job: string, ok: bool, error: string|null, skipped: bool}
+     * @throws \InvalidArgumentException when no task has the id, or more than one does
+     */
+    public function runJobById(string $id): array
+    {
+        $job = $this->resolveJobId($id);
+
+        return $this->resultEntry($job, $this->runOne($job));
     }
 
     /**

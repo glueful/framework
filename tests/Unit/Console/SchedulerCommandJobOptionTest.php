@@ -99,6 +99,27 @@ final class SchedulerCommandJobOptionTest extends TestCase
         self::assertStringNotContainsString('✓ good', $tester->getDisplay());
     }
 
+    public function testDryRunResolvesTheId(): void
+    {
+        $tester = $this->tester();
+
+        foreach (['backup', 'mem:nope', 'mem:twin'] as $id) {
+            self::assertSame(
+                Command::FAILURE,
+                $tester->execute(['action' => 'run', '--job' => $id, '--dry-run' => true]),
+                $id
+            );
+            self::assertStringNotContainsString('Would run', $tester->getDisplay());
+        }
+
+        self::assertSame(
+            Command::SUCCESS,
+            $tester->execute(['action' => 'run', '--job' => 'mem:good', '--dry-run' => true])
+        );
+        self::assertStringContainsString('Would run task mem:good', $tester->getDisplay());
+        self::assertSame([], JobSchedulerDouble::$ran);
+    }
+
     public function testJobOptionIsRefusedOutsideRun(): void
     {
         $tester = $this->tester();

@@ -108,6 +108,22 @@ final class RunJobByIdTest extends TestCase
         self::assertTrue($result['ok']);
     }
 
+    public function testResolveJobIdChecksWithoutRunning(): void
+    {
+        $scheduler = new JobScheduler(null, $this->context);
+        $ran = 0;
+        $scheduler->register('* * * * *', static function () use (&$ran) {
+            $ran++;
+        }, 'backup', 'nightly');
+
+        $scheduler->resolveJobId('mem:nightly');
+        self::assertSame(0, $ran);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('No scheduled task has the id backup.');
+        $scheduler->resolveJobId('backup');
+    }
+
     public function testAmbiguousIdIsRefused(): void
     {
         $scheduler = new JobScheduler(null, $this->context);

@@ -177,13 +177,14 @@ class SchedulerCommand extends BaseCommand
      */
     private function runOneJob(string $jobId, bool $dryRun): int
     {
-        if ($dryRun === true) {
-            $this->io->warning('DRY RUN MODE - the job will not be executed');
-            $this->io->text("Would run task {$jobId}");
-            return self::SUCCESS;
-        }
-
         try {
+            if ($dryRun === true) {
+                $this->scheduler->resolveJobId($jobId);
+                $this->io->warning('DRY RUN MODE - the job will not be executed');
+                $this->io->text("Would run task {$jobId}");
+                return self::SUCCESS;
+            }
+
             $result = $this->scheduler->runJobById($jobId);
         } catch (\InvalidArgumentException $e) {
             $this->io->error($e->getMessage());
