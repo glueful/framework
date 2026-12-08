@@ -251,6 +251,46 @@ final class JobSchedulerInventoryTest extends TestCase
         self::assertSame(['id' => 'mem:x', 'names' => ['x', 'x']], $warnings[0][2]);
     }
 
+    public function testDisabledPersistentRowIsStillRefreshedButNotRunnable(): void
+    {
+        $this->boot([$this->entry('off', ['persistence' => true, 'schedule' => '5 4 * * *'])]);
+        $this->insertRow('off', false, '* * * * *');
+        Connection::fromContext($this->context)->table('scheduled_jobs')
+            ->where('name', 'off')->update(['handler_class' => 'Old\\Handler']);
+
+        $this->startCapture();
+        self::assertSame([], JobScheduler::inventory($this->context));
+        $inventorySql = implode("\n", $this->captured());
+        self::assertDoesNotMatchRegularExpression('/\b(INSERT|UPDATE|DELETE)\b/i', $inventorySql);
+
+        $scheduler = $this->construct();
+
+        self::assertSame([], $scheduler->getJobs());
+        $rows = Connection::fromContext($this->context)->table('scheduled_jobs')
+            ->select(['schedule', 'handler_class', 'is_enabled'])->where('name', 'off')->get();
+        self::assertCount(1, $rows);
+        self::assertSame('5 4 * * *', $rows[0]['schedule']);
+        self::assertSame(InventoryRecordingJob::class, $rows[0]['handler_class']);
+        self::assertSame(0, (int) $rows[0]['is_enabled']);
+    }
+
+    public function testASubclassOverridingLoadJobsFromDatabaseControlsStoredJobs(): void
+    {
+        $this->boot([]);
+        $this->insertRow('orphan');
+
+        ob_start();
+        try {
+            $plain = new InventoryLoggingScheduler(null, $this->context);
+            $silenced = new InventorySilencedScheduler(null, $this->context);
+        } finally {
+            ob_end_clean();
+        }
+
+        self::assertSame(['db:orphan'], array_column($plain->getJobs(), 'id'));
+        self::assertSame([], $silenced->getJobs());
+    }
+
     public function testRunJobStillRunsFirstNameMatch(): void
     {
         $this->boot([]);
@@ -270,6 +310,13 @@ final class InventoryLoggingScheduler extends JobScheduler
     protected function log(string $message, string $level = 'info', array $context = []): void
     {
         self::$logs[] = [$level, $message, $context];
+    }
+}
+
+final class InventorySilencedScheduler extends JobScheduler
+{
+    protected function loadJobsFromDatabase(): void
+    {
     }
 }
 

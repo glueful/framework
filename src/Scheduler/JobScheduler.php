@@ -78,6 +78,9 @@ class JobScheduler
 
     private ?ApplicationContext $context;
 
+    /** @var list<array<string, mixed>> Rows loadJobsFromDatabase() read (all, enabled or not) */
+    private array $storedRows = [];
+
     /**
      * Constructor
      */
@@ -95,6 +98,7 @@ class JobScheduler
 
         // Schema is owned by the core 'glueful/framework:scheduler' migration (registered when
         // schedule.database_store is true). No lazy runtime DDL — run `php glueful migrate:run`.
+        $this->loadJobsFromDatabase();
         $this->loadCoreJobsFromConfig();
     }
 
@@ -246,6 +250,44 @@ class JobScheduler
         string $handlerClass,
         array $parameters = []
     ): string {
+        [$uuid, $enabled, $nextRunTime, $encoded] = $this->upsertRow($name, $schedule, $handlerClass, $parameters);
+
+        // Replace whatever loadJobsFromDatabase() put in memory for this name (the row and any
+        // duplicates) with the one current registration.
+        $this->jobs = array_values(array_filter(
+            $this->jobs,
+            static fn (array $job): bool => ($job['name'] ?? null) !== $name
+        ));
+        if ($enabled) {
+            $this->jobs[] = [
+                'id' => ScheduleResolver::storedId($name),
+                'ambiguous' => false,
+                'uuid' => $uuid,
+                'name' => $name,
+                'schedule' => $schedule,
+                'callback' => $this->databaseJobCallback([
+                    'name' => $name,
+                    'schedule' => $schedule,
+                    'handler_class' => $handlerClass,
+                    'parameters' => $encoded,
+                ]),
+                'next_run' => $nextRunTime,
+                'from_database' => true,
+            ];
+        }
+
+        return $uuid;
+    }
+
+    /**
+     * Write the row for a persistent job (insert, or update in place) and collapse duplicate rows.
+     * Touches no in-memory state.
+     *
+     * @param array<string, mixed> $parameters
+     * @return array{0: string, 1: bool, 2: string, 3: string} uuid, is_enabled, next_run, encoded parameters
+     */
+    private function upsertRow(string $name, string $schedule, string $handlerClass, array $parameters): array
+    {
         $now = date('Y-m-d H:i:s');
         $nextRunTime = (new CronExpression($schedule))->getNextRunDate()->format('Y-m-d H:i:s');
         $encoded = (new QueuePayloadSigner($this->context))
@@ -296,31 +338,7 @@ class JobScheduler
             ]);
         }
 
-        // Replace whatever loadJobsFromDatabase() put in memory for this name (the row and any
-        // duplicates) with the one current registration.
-        $this->jobs = array_values(array_filter(
-            $this->jobs,
-            static fn (array $job): bool => ($job['name'] ?? null) !== $name
-        ));
-        if ($enabled) {
-            $this->jobs[] = [
-                'id' => ScheduleResolver::storedId($name),
-                'ambiguous' => false,
-                'uuid' => $uuid,
-                'name' => $name,
-                'schedule' => $schedule,
-                'callback' => $this->databaseJobCallback([
-                    'name' => $name,
-                    'schedule' => $schedule,
-                    'handler_class' => $handlerClass,
-                    'parameters' => $encoded,
-                ]),
-                'next_run' => $nextRunTime,
-                'from_database' => true,
-            ];
-        }
-
-        return $uuid;
+        return [$uuid, $enabled, $nextRunTime, $encoded];
     }
 
     /**
@@ -377,6 +395,43 @@ class JobScheduler
 
             throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
         };
+    }
+
+    /**
+     * Load the stored rows: remember them for resolution and put the enabled ones in memory.
+     * Does nothing when `schedule.database_store` is off.
+     */
+    protected function loadJobsFromDatabase(): void
+    {
+        if (!self::storeEnabled($this->context)) {
+            return;
+        }
+
+        try {
+            $this->storedRows = self::readStoredRows($this->db);
+        } catch (\Exception $e) {
+            FrameworkLogger::for($this->context)->warning(
+                'Failed to load scheduled jobs from database',
+                ['error' => $e->getMessage()]
+            );
+            return;
+        }
+
+        foreach ($this->storedRows as $job) {
+            if (!(bool) $job['is_enabled']) {
+                continue;
+            }
+            $this->jobs[] = [
+                'id' => ScheduleResolver::storedId((string) $job['name']),
+                'ambiguous' => false,
+                'uuid' => $job['uuid'],
+                'name' => $job['name'],
+                'schedule' => $job['schedule'],
+                'callback' => $this->databaseJobCallback($job),
+                'next_run' => $job['next_run'],
+                'from_database' => true
+            ];
+        }
     }
 
     /**
@@ -625,15 +680,7 @@ class JobScheduler
     {
         $storeOn = self::storeEnabled($this->context);
 
-        $rows = null;
-        if ($storeOn) {
-            try {
-                $rows = self::readStoredRows($this->db);
-            } catch (\Exception $e) {
-                $this->log('Failed to load scheduled jobs from database', 'warning', ['error' => $e->getMessage()]);
-                $rows = [];
-            }
-        }
+        $rows = $storeOn ? $this->storedRows : null;
 
         try {
             $entries = self::readConfigEntries(
@@ -644,6 +691,9 @@ class JobScheduler
 
             foreach (ScheduleResolver::resolve($rows, $entries) as $resolved) {
                 $this->applyResolvedJob($resolved, $storeOn);
+            }
+            if ($rows !== null) {
+                $this->refreshDisabledPersistentRows($rows, $entries);
             }
         } catch (\Exception $e) {
             $this->log('Failed to load scheduled jobs from config', 'error', ['error' => $e->getMessage()]);
@@ -677,23 +727,45 @@ class JobScheduler
         }
     }
 
+    /**
+     * A persistent entry whose row is disabled isn't runnable (the resolver excludes it), but its
+     * row still follows the config: schedule, handler and parameters refresh, is_enabled stays.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param array<int, mixed> $entries
+     */
+    private function refreshDisabledPersistentRows(array $rows, array $entries): void
+    {
+        $disabled = [];
+        foreach ($rows as $row) {
+            $disabled[(string) $row['name']] ??= !(bool) $row['is_enabled'];
+        }
+        foreach ($entries as $entry) {
+            if (
+                !is_array($entry)
+                || (isset($entry['enabled']) && (bool) $entry['enabled'] === false)
+                || !isset($entry['name'], $entry['schedule'], $entry['handler_class'])
+                || !class_exists((string) $entry['handler_class'])
+                || !(bool) ($entry['persistence'] ?? false)
+                || ($disabled[(string) $entry['name']] ?? false) !== true
+            ) {
+                continue;
+            }
+            $this->upsertRow(
+                (string) $entry['name'],
+                (string) $entry['schedule'],
+                (string) $entry['handler_class'],
+                $entry['parameters'] ?? []
+            );
+        }
+    }
+
     private function applyResolvedJob(ResolvedJob $resolved, bool $storeOn): void
     {
         $config = $resolved->config;
 
         if ($config === null) {
-            // A stored row with no config entry.
-            $row = (array) $resolved->row;
-            $this->jobs[] = [
-                'id' => $resolved->id,
-                'ambiguous' => false,
-                'uuid' => $row['uuid'],
-                'name' => $row['name'],
-                'schedule' => $row['schedule'],
-                'callback' => $this->databaseJobCallback($row),
-                'next_run' => $row['next_run'],
-                'from_database' => true,
-            ];
+            // A stored row with no config entry: loadJobsFromDatabase() already registered it.
             return;
         }
 
