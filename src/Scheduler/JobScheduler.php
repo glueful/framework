@@ -812,6 +812,42 @@ class JobScheduler
     }
 
     /**
+     * Run the one task whose id is `$id`, under its lock, through the same path as due and forced runs.
+     *
+     * Strict: `$id` is compared only with each task's `id` (`db:{name}` or `mem:{key}`), never with
+     * its name or uuid. Unlike {@see runJob()}, a task failure is returned, not thrown.
+     *
+     * @param string $id Task id, e.g. `db:cleanup` or `mem:nightly`
+     * @return array{job: string, ok: bool, error: string|null, skipped: bool}
+     * @throws \InvalidArgumentException when no task has the id, or more than one does
+     */
+    public function runJobById(string $id): array
+    {
+        $matches = [];
+        foreach ($this->jobs as $job) {
+            if (($job['id'] ?? null) === $id) {
+                $matches[] = $job;
+            }
+        }
+
+        if ($matches === []) {
+            throw new \InvalidArgumentException("No scheduled task has the id {$id}.");
+        }
+
+        if (count($matches) > 1) {
+            $names = implode(
+                ', ',
+                array_map(static fn(array $job): string => (string) ($job['name'] ?? 'unknown'), $matches)
+            );
+            throw new \InvalidArgumentException(
+                "Scheduled task id {$id} is shared by more than one task ({$names}). Give each an explicit id."
+            );
+        }
+
+        return $this->resultEntry($matches[0], $this->runOne($matches[0]));
+    }
+
+    /**
      * Load the scheduled tasks: the stored rows (when the database store is on) and the
      * `schedule.jobs` config entries, resolved through {@see ScheduleResolver} and registered.
      *

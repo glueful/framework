@@ -85,6 +85,12 @@ class SchedulerCommand extends BaseCommand
                  null,
                  InputOption::VALUE_REQUIRED,
                  'Filter jobs by status (enabled|disabled|running|failed)'
+             )
+             ->addOption(
+                 'job',
+                 null,
+                 InputOption::VALUE_REQUIRED,
+                 'Run only the task with this id (run action only), e.g. db:cleanup or mem:nightly'
              );
     }
 
@@ -93,6 +99,12 @@ class SchedulerCommand extends BaseCommand
         $this->initializeServices();
 
         $action = $input->getArgument('action');
+
+        $jobOption = $input->getOption('job');
+        if ($action !== 'run' && is_string($jobOption) && $jobOption !== '') {
+            $this->io->error('--job can only be used with the run action');
+            return self::FAILURE;
+        }
 
         try {
             return match ($action) {
@@ -116,12 +128,22 @@ class SchedulerCommand extends BaseCommand
     {
         $lockManager = $this->getService(LockManagerInterface::class);
         // The booted context: config/schedule.php is resolved from it and every handler receives it.
-        $this->scheduler = new JobScheduler($lockManager, $this->getContext());
+        $this->scheduler = $this->createScheduler($lockManager);
+    }
+
+    protected function createScheduler(?LockManagerInterface $lockManager): JobScheduler
+    {
+        return new JobScheduler($lockManager, $this->getContext());
     }
 
     private function executeRun(InputInterface $input): int
     {
         $this->io->title('⏰ Running Scheduled Jobs');
+
+        $jobId = $input->getOption('job');
+        if (is_string($jobId) && $jobId !== '') {
+            return $this->runOneJob($jobId, (bool) $input->getOption('dry-run'));
+        }
 
         $dryRun = (bool) $input->getOption('dry-run');
         $force = (bool) $input->getOption('force');
@@ -151,15 +173,38 @@ class SchedulerCommand extends BaseCommand
     }
 
     /**
+     * Run the single task with this id; an unknown or ambiguous id is an error (exit 1).
+     */
+    private function runOneJob(string $jobId, bool $dryRun): int
+    {
+        if ($dryRun === true) {
+            $this->io->warning('DRY RUN MODE - the job will not be executed');
+            $this->io->text("Would run task {$jobId}");
+            return self::SUCCESS;
+        }
+
+        try {
+            $result = $this->scheduler->runJobById($jobId);
+        } catch (\InvalidArgumentException $e) {
+            $this->io->error($e->getMessage());
+            return self::FAILURE;
+        }
+
+        return $this->reportResults([$result], "Task {$jobId} completed");
+    }
+
+    /**
      * Print one line per job and fail the command when any job failed, so cron and CI see it.
      *
-     * @param list<array{job: string, ok: bool, error: string|null}> $results
+     * @param list<array{job: string, ok: bool, error: string|null, skipped?: bool}> $results
      */
     private function reportResults(array $results, string $successMessage): int
     {
         $failed = 0;
         foreach ($results as $result) {
-            if ($result['ok']) {
+            if (($result['skipped'] ?? false) === true) {
+                $this->io->text("  – {$result['job']}: already running");
+            } elseif ($result['ok']) {
                 $this->io->text("  ✓ {$result['job']}");
             } else {
                 $failed++;

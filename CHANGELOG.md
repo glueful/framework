@@ -14,6 +14,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **`schedule.database_store` is now read by the scheduler.** Default `true`, so nothing changes until an app sets it to `false`.
 - **One outcome event per scheduled-task run: `Glueful\Events\Scheduler\ScheduledJobSucceeded` and `ScheduledJobFailed`.** Due, forced and single runs go through one path and dispatch exactly one of them through the PSR-14 dispatcher, after the task's lock is released. Both carry `id`, `name`, `schedule`, `ambiguous`, `startedAt`, `finishedAt` and `durationMs`; `ScheduledJobFailed` adds `phase`, `error`, `exceptionClass` and `releaseError`. The phase is `acquire` when the lock couldn't be taken and the task never ran, `run` when the task threw (with any release failure that followed in `releaseError`), and `release` when the task succeeded but releasing its lock failed; a lock conflict is a skip and fires nothing. `JobScheduler`'s constructor takes the dispatcher as an optional third argument and otherwise resolves `Psr\EventDispatcher\EventDispatcherInterface` from the container when bound. A throwing listener is logged (`Scheduled job outcome listener failed`) and never changes the run or its result.
 
+- **`queue:scheduler run --job=<id>` and `JobScheduler::runJobById()`.** Runs the one task with that id (`db:{name}` or `mem:{key}`) under its lock, through the same path as due and forced runs, so it fires one outcome event. The match is strict: the id is compared only with task ids, never with a name or uuid. An unknown id, or an id shared by more than one task, throws `\InvalidArgumentException` (the command prints it and exits 1). The command prints `✓`, `✗` or `already running` and exits 1 only on a failure. `--job` is valid with `run` only.
+
 ### Changed
 
 - `runAllJobs()` (`--force`) and `runJob()` now take the task's lock; a forced run skips a task already running instead of running it twice. Result entries gain `skipped`.
@@ -21,6 +23,13 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 ### Fixed
 
 - With `schedule.database_store` off, constructing a scheduler, running it and `inventory()` no longer read `scheduled_jobs`, and a `persistence: true` task runs in memory with a warning instead of failing.
+
+### Upgrade Notes
+
+- `runJob()` keeps matching by name or uuid (first match); only `runJobById()` and `--job` are strict about ids.
+- Give tasks that share a name an explicit `id` (config `'id' => '...'`) to track and re-run them separately.
+- Overriding the protected `runJobWithLock()` no longer changes how due runs execute; due, forced and single runs all go through one internal path.
+- A task that itself throws `LockConflictedException` after starting is now reported as a failed run, not as skipped.
 
 ## [1.106.0] - 2026-12-06 — Atik
 

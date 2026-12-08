@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Glueful\Tests\Unit\Console;
+
+use Glueful\Application;
+use Glueful\Console\Commands\Queue\SchedulerCommand;
+use Glueful\Framework;
+use Glueful\Lock\LockManagerInterface;
+use Glueful\Routing\RouteManifest;
+use Glueful\Scheduler\JobScheduler;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Tester\CommandTester;
+
+/**
+ * `queue:scheduler run --job=<id>` runs one task, matched by its id only.
+ */
+final class SchedulerCommandJobOptionTest extends TestCase
+{
+    private string $appPath;
+    private Application $app;
+
+    protected function setUp(): void
+    {
+        RouteManifest::reset();
+        $this->appPath = sys_get_temp_dir() . '/glueful-sched-job-' . uniqid('', true);
+        $cfg = $this->appPath . '/config';
+        mkdir($cfg, 0755, true);
+        $files = [
+            'app' => "['name' => 'T', 'version_full' => '1.0.0', 'env' => 'testing', 'debug' => true]",
+            'database' => "['engine' => 'sqlite', 'sqlite' => ['primary' => '" . $this->appPath . "/s.sqlite'], "
+                . "'pooling' => ['enabled' => false]]",
+            'cache' => "['enabled' => true, 'default' => 'array', 'stores' => ['array' => ['driver' => 'array']]]",
+            'security' => "['csrf' => ['enabled' => false]]",
+            'session' => "['jwt_key' => 'test']",
+            'schedule' => "['database_store' => false, 'jobs' => []]",
+        ];
+        foreach ($files as $name => $body) {
+            file_put_contents("{$cfg}/{$name}.php", "<?php\nreturn {$body};\n");
+        }
+        $this->app = Framework::create($this->appPath)->boot(allowReboot: true);
+        JobSchedulerDouble::$ran = [];
+        JobSchedulerDouble::$lockConflict = false;
+    }
+
+    protected function tearDown(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->appPath));
+    }
+
+    private function tester(): CommandTester
+    {
+        $command = new class ($this->app->getContainer(), $this->app->getContext()) extends SchedulerCommand {
+            protected function createScheduler(?LockManagerInterface $lockManager): JobScheduler
+            {
+                return new JobSchedulerDouble($lockManager, $this->getContext());
+            }
+        };
+        return new CommandTester($command);
+    }
+
+    public function testExitCodes(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['action' => 'run', '--job' => 'mem:good']));
+        self::assertContains('good', JobSchedulerDouble::$ran);
+        self::assertStringContainsString('✓ good', $tester->getDisplay());
+
+        self::assertSame(Command::FAILURE, $tester->execute(['action' => 'run', '--job' => 'mem:bad']));
+        self::assertStringContainsString('✗ bad: boom', $tester->getDisplay());
+
+        self::assertSame(Command::FAILURE, $tester->execute(['action' => 'run', '--job' => 'mem:nope']));
+        self::assertStringContainsString('No scheduled task has the id mem:nope', $tester->getDisplay());
+
+        self::assertSame(Command::FAILURE, $tester->execute(['action' => 'run', '--job' => 'mem:twin']));
+        self::assertStringContainsString('is shared by more than one task', $tester->getDisplay());
+        self::assertNotContains('twin', JobSchedulerDouble::$ran);
+    }
+
+    public function testJobOptionDoesNotMatchName(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(Command::FAILURE, $tester->execute(['action' => 'run', '--job' => 'backup']));
+        self::assertNotContains('backup', JobSchedulerDouble::$ran);
+        self::assertStringContainsString('No scheduled task has the id backup', $tester->getDisplay());
+    }
+
+    public function testASkippedRunPrintsAlreadyRunning(): void
+    {
+        JobSchedulerDouble::$lockConflict = true;
+        $tester = $this->tester();
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['action' => 'run', '--job' => 'mem:good']));
+        self::assertStringContainsString('already running', $tester->getDisplay());
+        self::assertStringNotContainsString('✓ good', $tester->getDisplay());
+    }
+
+    public function testJobOptionIsRefusedOutsideRun(): void
+    {
+        $tester = $this->tester();
+
+        self::assertSame(Command::FAILURE, $tester->execute(['action' => 'list', '--job' => 'mem:good']));
+        self::assertStringContainsString('--job can only be used with the run action', $tester->getDisplay());
+    }
+}
+
+final class JobSchedulerDouble extends JobScheduler
+{
+    /** @var list<string> */
+    public static array $ran = [];
+    public static bool $lockConflict = false;
+
+    public function __construct(?LockManagerInterface $lockManager, ?\Glueful\Bootstrap\ApplicationContext $context)
+    {
+        parent::__construct($lockManager, $context);
+        $this->jobs = [];
+        $this->register('* * * * *', static function () {
+            JobSchedulerDouble::$ran[] = 'good';
+        }, 'good');
+        $this->register('* * * * *', static function (): never {
+            throw new \RuntimeException('boom');
+        }, 'bad');
+        $this->register('* * * * *', static function () {
+            JobSchedulerDouble::$ran[] = 'twin';
+        }, 'twin');
+        $this->register('* * * * *', static function () {
+            JobSchedulerDouble::$ran[] = 'twin';
+        }, 'twin');
+        $this->register('* * * * *', static function () {
+            JobSchedulerDouble::$ran[] = 'backup';
+        }, 'backup', 'nightly');
+    }
+
+    protected function runOne(array $job): array
+    {
+        if (self::$lockConflict) {
+            return ['ok' => true, 'error' => null, 'skipped' => true, 'result' => null, 'throwable' => null];
+        }
+        return parent::runOne($job);
+    }
+}
