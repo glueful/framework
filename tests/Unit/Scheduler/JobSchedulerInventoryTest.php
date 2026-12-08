@@ -244,6 +244,17 @@ final class JobSchedulerInventoryTest extends TestCase
         self::assertSame(0, (int) $rows[0]['is_enabled']);
     }
 
+    public function testDisabledPersistentEntryLeavesALaterInMemoryEntryOfTheSameName(): void
+    {
+        $this->boot([$this->entry('x', ['persistence' => true]), $this->entry('x')]);
+        $this->insertRow('x', false);
+
+        $jobs = $this->assertInventoryMatchesConstruction();
+
+        self::assertSame(['mem:x'], array_column($jobs, 'id'));
+        self::assertFalse($jobs[0]['ambiguous']);
+    }
+
     public function testRegisterInDatabaseRecomputesTheAmbiguityOfRemovedTasks(): void
     {
         $this->boot([]);

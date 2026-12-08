@@ -320,15 +320,19 @@ class JobScheduler
     }
 
     /**
-     * Drop every in-memory job with this name. A removed job may have shared its id with one that
-     * stays: that one's `ambiguous` flag is recomputed.
+     * Drop every in-memory job with this name; with `$storedOnly`, only the ones loaded from
+     * stored rows (`from_database`). A removed job may have shared its id with one that stays:
+     * that one's `ambiguous` flag is recomputed.
      */
-    private function removeJobsNamed(string $name): void
+    private function removeJobsNamed(string $name, bool $storedOnly = false): void
     {
         $removedIds = [];
         $kept = [];
         foreach ($this->jobs as $job) {
-            if (($job['name'] ?? null) === $name) {
+            if (
+                ($job['name'] ?? null) === $name
+                && (!$storedOnly || ($job['from_database'] ?? false) === true)
+            ) {
                 $removedIds[(string) ($job['id'] ?? '')] = true;
                 continue;
             }
@@ -1046,7 +1050,8 @@ class JobScheduler
      * A persistent entry whose row is disabled isn't runnable (the resolver excludes it), but its
      * row still follows the config: schedule, handler and parameters refresh, is_enabled stays.
      * Later duplicate rows of that name are removed (as registerInDatabase() does) and so are the
-     * in-memory jobs loadJobsFromDatabase() made from them, even enabled ones: the first row decides.
+     * jobs loadJobsFromDatabase() made from them, even enabled ones: the first row decides.
+     * In-memory entries of the same name are left alone.
      *
      * @param list<array<string, mixed>> $rows
      * @param array<int, mixed> $entries
@@ -1068,7 +1073,9 @@ class JobScheduler
                 (string) $entry['handler_class'],
                 $entry['parameters'] ?? []
             );
-            $this->removeJobsNamed((string) $entry['name']);
+            // Only the stored jobs: an in-memory entry of this name declared after the persistent
+            // one is still a task (the resolver keeps it), so it stays.
+            $this->removeJobsNamed((string) $entry['name'], true);
         }
     }
 
