@@ -76,6 +76,27 @@ final class ScheduleResolverTest extends TestCase
         self::assertTrue($jobs[1]->ambiguous);
     }
 
+    public function testDuplicateStoredRowsWithoutAConfigEntryAreAmbiguous(): void
+    {
+        $jobs = ScheduleResolver::resolve([$this->row('dup'), $this->row('dup'), $this->row('one')], []);
+
+        self::assertSame(['db:dup', 'db:dup', 'db:one'], $this->ids($jobs));
+        self::assertTrue($jobs[0]->ambiguous);
+        self::assertTrue($jobs[1]->ambiguous);
+        self::assertFalse($jobs[2]->ambiguous);
+    }
+
+    public function testMemoryEntryCarriesItsKeyAndStoredEntriesNone(): void
+    {
+        $jobs = ScheduleResolver::resolve(
+            [$this->row('stored')],
+            [$this->entry('named', ['id' => 'nightly']), $this->entry('plain'), $this->entry('p', ['persistence' => true])]
+        );
+
+        self::assertSame(['db:stored', 'mem:nightly', 'mem:plain', 'db:p'], $this->ids($jobs));
+        self::assertSame([null, 'nightly', 'plain', null], array_map(static fn (ResolvedJob $j) => $j->key, $jobs));
+    }
+
     public function testPersistentEntryWithEnabledRow(): void
     {
         $jobs = ScheduleResolver::resolve(

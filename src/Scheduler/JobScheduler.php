@@ -111,6 +111,7 @@ class JobScheduler
         // whether the scheduler reads and writes the table.
         $this->loadJobsFromDatabase();
         $this->loadCoreJobsFromConfig();
+        $this->warnSharedStoredIds();
     }
 
     /**
@@ -170,6 +171,9 @@ class JobScheduler
      *
      * Runs the same resolution as the constructor but never calls registerInDatabase(): only
      * SELECTs reach the database.
+     *
+     * Static, so it reflects the framework's own loading: a subclass's override of
+     * {@see loadJobsFromDatabase()} does not change what it lists.
      *
      * @return list<ResolvedJob>
      * @throws \RuntimeException when the store is on but its rows can't be read
@@ -242,6 +246,15 @@ class JobScheduler
             'callback' => $callback,
         ];
 
+        $this->refreshAmbiguity($taskId, true);
+    }
+
+    /**
+     * Set `ambiguous` on every in-memory job with this task id: true when more than one has it.
+     * With `$warn`, a shared id logs a `Scheduled jobs share an id` warning.
+     */
+    private function refreshAmbiguity(string $taskId, bool $warn): void
+    {
         $sharing = [];
         foreach ($this->jobs as $job) {
             if (($job['id'] ?? null) === $taskId) {
@@ -254,7 +267,7 @@ class JobScheduler
                 $this->jobs[$i]['ambiguous'] = $repeated;
             }
         }
-        if ($repeated) {
+        if ($repeated && $warn) {
             $this->log('Scheduled jobs share an id', 'warning', ['id' => $taskId, 'names' => $sharing]);
         }
     }
@@ -283,10 +296,20 @@ class JobScheduler
 
         // Replace whatever loadJobsFromDatabase() put in memory for this name (the row and any
         // duplicates) with the one current registration.
-        $this->jobs = array_values(array_filter(
-            $this->jobs,
-            static fn (array $job): bool => ($job['name'] ?? null) !== $name
-        ));
+        $removedIds = [];
+        $kept = [];
+        foreach ($this->jobs as $job) {
+            if (($job['name'] ?? null) === $name) {
+                $removedIds[(string) ($job['id'] ?? '')] = true;
+                continue;
+            }
+            $kept[] = $job;
+        }
+        $this->jobs = $kept;
+        // A removed job may have shared its id with one that stays: that one is no longer ambiguous.
+        foreach (array_keys($removedIds) as $removedId) {
+            $this->refreshAmbiguity((string) $removedId, false);
+        }
         if ($enabled) {
             $this->jobs[] = [
                 'id' => ScheduleResolver::storedId($name),
@@ -429,6 +452,15 @@ class JobScheduler
     /**
      * Load the stored rows: remember them for resolution and put the enabled ones in memory.
      * Does nothing when `schedule.database_store` is off.
+     *
+     * Enabled rows that share a name (duplicates an earlier release inserted, with no persistent
+     * config entry to collapse them) share the id `db:{name}`: each is marked `ambiguous`, and once
+     * the config is loaded the constructor logs a `Scheduled jobs share an id` warning for each id
+     * still shared, as {@see register()} does for in-memory ids.
+     *
+     * A subclass may override this to control which stored tasks are loaded. Every job it pushes
+     * onto `$this->jobs` must carry `id` (`db:{name}`) and `ambiguous`. {@see inventory()} is static
+     * and does not see such an override: it reflects the framework's own loading.
      */
     protected function loadJobsFromDatabase(): void
     {
@@ -460,6 +492,35 @@ class JobScheduler
                 'next_run' => $job['next_run'],
                 'from_database' => true
             ];
+        }
+
+        $storedIds = [];
+        foreach ($this->jobs as $job) {
+            if (($job['from_database'] ?? false) === true) {
+                $storedIds[(string) $job['id']] = true;
+            }
+        }
+        foreach (array_keys($storedIds) as $storedId) {
+            // No warning yet: a persistent config entry may still collapse the duplicates
+            // (registerInDatabase()); the constructor warns about the ids still shared after it.
+            $this->refreshAmbiguity((string) $storedId, false);
+        }
+    }
+
+    /**
+     * Warn once per stored id that more than one loaded task still shares.
+     */
+    private function warnSharedStoredIds(): void
+    {
+        $sharing = [];
+        foreach ($this->jobs as $job) {
+            $id = (string) ($job['id'] ?? '');
+            if (str_starts_with($id, 'db:') && ($job['ambiguous'] ?? false) === true) {
+                $sharing[$id][] = (string) $job['name'];
+            }
+        }
+        foreach ($sharing as $id => $names) {
+            $this->log('Scheduled jobs share an id', 'warning', ['id' => $id, 'names' => $names]);
         }
     }
 
@@ -903,16 +964,16 @@ class JobScheduler
     private function logSkippedEntries(array $entries): void
     {
         foreach ($entries as $job) {
-            if (!is_array($job) || (isset($job['enabled']) && (bool) $job['enabled'] === false)) {
+            if (!ScheduleResolver::isActiveEntry($job)) {
                 continue;
             }
-            if (!isset($job['name']) || !isset($job['schedule']) || !isset($job['handler_class'])) {
+            if (!ScheduleResolver::hasRequiredFields($job)) {
                 $this->log(
                     'Skipping scheduled job with missing required fields',
                     'warning',
                     ['job' => $job['name'] ?? 'unnamed']
                 );
-            } elseif (!class_exists($job['handler_class'])) {
+            } elseif (!ScheduleResolver::handlerExists($job)) {
                 $this->log(
                     'Skipping scheduled job: handler class not found',
                     'warning',
@@ -931,18 +992,12 @@ class JobScheduler
      */
     private function refreshDisabledPersistentRows(array $rows, array $entries): void
     {
-        $disabled = [];
-        foreach ($rows as $row) {
-            $disabled[(string) $row['name']] ??= !(bool) $row['is_enabled'];
-        }
+        $firstRows = ScheduleResolver::firstRowsByName($rows);
         foreach ($entries as $entry) {
             if (
-                !is_array($entry)
-                || (isset($entry['enabled']) && (bool) $entry['enabled'] === false)
-                || !isset($entry['name'], $entry['schedule'], $entry['handler_class'])
-                || !class_exists((string) $entry['handler_class'])
-                || !(bool) ($entry['persistence'] ?? false)
-                || ($disabled[(string) $entry['name']] ?? false) !== true
+                !ScheduleResolver::isUsableEntry($entry)
+                || !ScheduleResolver::isPersistentEntry($entry)
+                || !ScheduleResolver::isDisabledByRow($firstRows, (string) $entry['name'])
             ) {
                 continue;
             }
@@ -1006,7 +1061,7 @@ class JobScheduler
             }
 
             throw new \RuntimeException("Scheduled job handler {$handlerClass} has no handle() method");
-        }, $resolved->name, substr($resolved->id, 4));
+        }, $resolved->name, $resolved->key);
     }
 
     /**

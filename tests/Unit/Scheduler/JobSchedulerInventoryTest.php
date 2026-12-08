@@ -72,10 +72,14 @@ final class JobSchedulerInventoryTest extends TestCase
         ], $extra);
     }
 
-    private function insertRow(string $name, bool $enabled = true, string $schedule = '* * * * *'): void
-    {
+    private function insertRow(
+        string $name,
+        bool $enabled = true,
+        string $schedule = '* * * * *',
+        ?string $uuid = null
+    ): void {
         Connection::fromContext($this->context)->table('scheduled_jobs')->insert([
-            'uuid' => 'uuid-' . $name,
+            'uuid' => $uuid ?? 'uuid-' . $name,
             'name' => $name,
             'schedule' => $schedule,
             'handler_class' => InventoryRecordingJob::class,
@@ -119,6 +123,8 @@ final class JobSchedulerInventoryTest extends TestCase
     public function testInventoryAndConstructedSchedulerAgree(): void
     {
         $this->boot([
+            $this->entry('replaced'),
+            $this->entry('replaced', ['persistence' => true]),
             $this->entry('mem_job'),
             $this->entry('twin'),
             $this->entry('twin'),
@@ -134,30 +140,131 @@ final class JobSchedulerInventoryTest extends TestCase
         $this->insertRow('orphan');
         $this->insertRow('orphan_off', false);
 
+        $jobs = $this->assertInventoryMatchesConstruction();
+
+        self::assertSame(
+            [
+                'db:orphan', 'db:persist_new', 'db:persist_row', 'db:replaced', 'db:skipped',
+                'mem:explicit', 'mem:mem_job', 'mem:twin', 'mem:twin',
+            ],
+            $this->sorted(array_column($jobs, 'id'))
+        );
+        self::assertSame(2, count(array_filter($jobs, static fn ($j) => $j['ambiguous'])));
+    }
+
+    public function testInventoryAndConstructedSchedulerAgreeWithStoreOff(): void
+    {
+        $this->boot([
+            $this->entry('replaced'),
+            $this->entry('replaced', ['persistence' => true]),
+            $this->entry('mem_job'),
+            $this->entry('twin'),
+            $this->entry('twin'),
+            $this->entry('named', ['id' => 'explicit']),
+            $this->entry('persist_new', ['persistence' => true]),
+            $this->entry('skipped', ['persistence' => true, 'enabled' => false]),
+        ], false, false);
+
+        $jobs = $this->assertInventoryMatchesConstruction();
+
+        self::assertSame(
+            [
+                'mem:explicit', 'mem:mem_job', 'mem:persist_new', 'mem:replaced', 'mem:replaced',
+                'mem:twin', 'mem:twin',
+            ],
+            $this->sorted(array_column($jobs, 'id'))
+        );
+        self::assertSame(4, count(array_filter($jobs, static fn ($j) => $j['ambiguous'])));
+    }
+
+    public function testDuplicateStoredRowsWithoutAConfigEntryAreAmbiguous(): void
+    {
+        $this->boot([]);
+        $this->insertRow('dup', true, '* * * * *', 'uuid-dup-1');
+        $this->insertRow('dup', true, '* * * * *', 'uuid-dup-2');
+        $this->insertRow('single');
+
+        $jobs = $this->assertInventoryMatchesConstruction();
+
+        self::assertSame(
+            ['db:dup:true', 'db:dup:true', 'db:single:false'],
+            $this->sorted(array_map(
+                static fn ($j) => $j['id'] . ':' . var_export($j['ambiguous'], true),
+                $jobs
+            ))
+        );
+        $warnings = array_values(array_filter(
+            InventoryLoggingScheduler::$logs,
+            static fn (array $l) => $l[1] === 'Scheduled jobs share an id'
+        ));
+        self::assertCount(1, $warnings);
+        self::assertSame('warning', $warnings[0][0]);
+        self::assertSame(['id' => 'db:dup', 'names' => ['dup', 'dup']], $warnings[0][2]);
+    }
+
+    public function testPersistentEntryCollapsesDuplicateRowsToOneUnflaggedTask(): void
+    {
+        $this->boot([$this->entry('dup', ['persistence' => true])]);
+        $this->insertRow('dup', true, '* * * * *', 'uuid-dup-1');
+        $this->insertRow('dup', true, '* * * * *', 'uuid-dup-2');
+
+        $jobs = $this->assertInventoryMatchesConstruction();
+
+        self::assertSame(['db:dup'], array_column($jobs, 'id'));
+        self::assertFalse($jobs[0]['ambiguous']);
+        self::assertSame([], array_filter(
+            InventoryLoggingScheduler::$logs,
+            static fn (array $l) => $l[1] === 'Scheduled jobs share an id'
+        ));
+    }
+
+    public function testRegisterInDatabaseRecomputesTheAmbiguityOfRemovedTasks(): void
+    {
+        $this->boot([]);
+        $scheduler = $this->construct();
+        $scheduler->register('* * * * *', static fn () => 1, 'a', 'k');
+        $scheduler->register('* * * * *', static fn () => 2, 'b', 'k');
+        self::assertSame([true, true], array_column($scheduler->getJobs(), 'ambiguous'));
+
+        $scheduler->registerInDatabase('b', '* * * * *', InventoryRecordingJob::class);
+
+        $byName = array_column($scheduler->getJobs(), null, 'name');
+        self::assertSame('mem:k', $byName['a']['id']);
+        self::assertFalse($byName['a']['ambiguous']);
+        self::assertSame('db:b', $byName['b']['id']);
+        self::assertFalse($byName['b']['ambiguous']);
+    }
+
+    /**
+     * Construct a scheduler and check its tasks match inventory(): the same ids and flags.
+     *
+     * @return list<array<string, mixed>> The constructed scheduler's jobs
+     */
+    private function assertInventoryMatchesConstruction(): array
+    {
         $inventory = JobScheduler::inventory($this->context);
         $jobs = $this->construct()->getJobs();
 
-        $byId = static function (array $ids): array {
-            sort($ids);
-            return $ids;
-        };
         self::assertSame(
-            $byId(array_map(static fn ($j) => $j->id, $inventory)),
-            $byId(array_column($jobs, 'id'))
+            $this->sorted(array_map(static fn ($j) => $j->id, $inventory)),
+            $this->sorted(array_column($jobs, 'id'))
         );
         self::assertSame(
-            ['db:orphan', 'db:persist_new', 'db:persist_row', 'db:skipped', 'mem:explicit', 'mem:mem_job', 'mem:twin', 'mem:twin'],
-            $byId(array_column($jobs, 'id'))
+            $this->sorted(array_map(static fn ($j) => $j->id . ':' . var_export($j->ambiguous, true), $inventory)),
+            $this->sorted(array_map(static fn ($j) => $j['id'] . ':' . var_export($j['ambiguous'], true), $jobs))
         );
-        $flags = static function (array $pairs): array {
-            sort($pairs);
-            return $pairs;
-        };
-        self::assertSame(
-            $flags(array_map(static fn ($j) => $j->id . ':' . var_export($j->ambiguous, true), $inventory)),
-            $flags(array_map(static fn ($j) => $j['id'] . ':' . var_export($j['ambiguous'], true), $jobs))
-        );
-        self::assertSame(2, count(array_filter($jobs, static fn ($j) => $j['ambiguous'])));
+
+        return $jobs;
+    }
+
+    /**
+     * @param list<string> $values
+     * @return list<string>
+     */
+    private function sorted(array $values): array
+    {
+        sort($values);
+        return $values;
     }
 
     public function testInventoryWritesNothing(): void
