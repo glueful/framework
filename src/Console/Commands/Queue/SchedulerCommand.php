@@ -203,14 +203,16 @@ class SchedulerCommand extends BaseCommand
     }
 
     /**
-     * Print one result line (✓, ✗ or "already running"); false when the job failed.
+     * Print one result line (✓, ✗, "already running" or "did not run"); false when the job failed.
      *
-     * @param array{job: string, ok: bool, error: string|null, skipped?: bool} $result
+     * @param array{job: string, ok: bool, error: string|null, skipped?: bool, reason?: string} $result
      */
     private function printResultLine(array $result): bool
     {
         if (($result['skipped'] ?? false) === true) {
-            $this->io->text("  – {$result['job']}: already running");
+            $this->io->text(($result['reason'] ?? null) === 'not_run'
+                ? "  – {$result['job']}: did not run (the lock manager did not run it)"
+                : "  – {$result['job']}: already running");
             return true;
         }
         if ($result['ok']) {
@@ -224,7 +226,7 @@ class SchedulerCommand extends BaseCommand
     /**
      * Print one line per job and fail the command when any job failed, so cron and CI see it.
      *
-     * @param list<array{job: string, ok: bool, error: string|null, skipped?: bool}> $results
+     * @param list<array{job: string, ok: bool, error: string|null, skipped?: bool, reason?: string}> $results
      */
     private function reportResults(array $results, string $successMessage): int
     {

@@ -247,7 +247,10 @@ final class ScheduledJobOutcomeEventsTest extends TestCase
 
         $result = $this->runPathReportingSkips($path, $scheduler, 'mem:tidy');
 
-        self::assertSame(['job' => 'tidy', 'ok' => true, 'error' => null, 'skipped' => true], $result);
+        self::assertSame(
+            ['job' => 'tidy', 'ok' => true, 'error' => null, 'skipped' => true, 'reason' => 'already_running'],
+            $result
+        );
         self::assertSame(0, $calls);
         self::assertSame([], $events->events);
     }
@@ -280,7 +283,10 @@ final class ScheduledJobOutcomeEventsTest extends TestCase
 
         $result = $this->runPathReportingSkips($path, $scheduler, 'mem:tidy');
 
-        self::assertSame(['job' => 'tidy', 'ok' => true, 'error' => null, 'skipped' => true], $result);
+        self::assertSame(
+            ['job' => 'tidy', 'ok' => true, 'error' => null, 'skipped' => true, 'reason' => 'not_run'],
+            $result
+        );
         self::assertSame(0, $calls);
         self::assertSame([], $events->events);
         $warnings = $scheduler->logged('Scheduled job did not run: the lock manager returned without running it');
@@ -393,7 +399,7 @@ final class ScheduledJobOutcomeEventsTest extends TestCase
 
         self::assertSame(
             [
-                ['job' => 'first', 'ok' => true, 'error' => null, 'skipped' => true],
+                ['job' => 'first', 'ok' => true, 'error' => null, 'skipped' => true, 'reason' => 'already_running'],
                 ['job' => 'second', 'ok' => true, 'error' => null, 'skipped' => false],
             ],
             $results

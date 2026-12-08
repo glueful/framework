@@ -591,8 +591,11 @@ class JobScheduler
      * A failing job does not stop the others: each failure is logged and recorded against the
      * job (executeJob() does both), and the tick moves on to the next due job.
      *
-     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool}> One entry per
-     *     due job; `skipped` is a lock conflict (the job is already running), which keeps ok true
+     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}> One
+     *     entry per due job. A skipped job keeps ok true; its `reason` is `already_running` (a
+     *     lock conflict) or `not_run` (the lock manager returned without running it). Entries
+     *     that were not skipped have no `reason`.
      */
     public function runDueJobs(): array
     {
@@ -641,8 +644,11 @@ class JobScheduler
      * `throwable` is the original object: for a `run` failure the task's own throwable (never a
      * release exception that replaced it), for `acquire` and `release` the caught throwable.
      *
+     * A skip carries `reason`: `already_running` or `not_run`.
+     *
      * @param array<string, mixed> $job Job configuration array
-     * @return array{ok: bool, error: string|null, skipped: bool, result: mixed, throwable: \Throwable|null}
+     * @return array{ok: bool, error: string|null, skipped: bool, result: mixed,
+     *     throwable: \Throwable|null, reason?: string}
      */
     protected function runOne(array $job): array
     {
@@ -720,7 +726,14 @@ class JobScheduler
                     ['job' => $jobName]
                 );
 
-                return ['ok' => true, 'error' => null, 'skipped' => true, 'result' => null, 'throwable' => null];
+                return [
+                    'ok' => true,
+                    'error' => null,
+                    'skipped' => true,
+                    'result' => null,
+                    'throwable' => null,
+                    'reason' => 'not_run',
+                ];
             }
         }
 
@@ -730,7 +743,14 @@ class JobScheduler
         $taskError = $run->taskError;
 
         if ($caught instanceof LockConflictedException && !$started) {
-            return ['ok' => true, 'error' => null, 'skipped' => true, 'result' => null, 'throwable' => null];
+            return [
+                'ok' => true,
+                'error' => null,
+                'skipped' => true,
+                'result' => null,
+                'throwable' => null,
+                'reason' => 'already_running',
+            ];
         }
 
         $phase = null;
@@ -811,17 +831,25 @@ class JobScheduler
 
     /**
      * @param array<string, mixed> $job
-     * @param array{ok: bool, error: string|null, skipped: bool, result: mixed, throwable: \Throwable|null} $outcome
-     * @return array{job: string, ok: bool, error: string|null, skipped: bool}
+     * @param array{ok: bool, error: string|null, skipped: bool, result: mixed,
+     *     throwable: \Throwable|null, reason?: string} $outcome
+     * @return array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}
      */
     private function resultEntry(array $job, array $outcome): array
     {
-        return [
+        $entry = [
             'job' => (string) ($job['name'] ?? 'unknown'),
             'ok' => $outcome['ok'],
             'error' => $outcome['error'],
             'skipped' => $outcome['skipped'],
         ];
+        if ($outcome['skipped']) {
+            // A subclass's runOne() may report a skip without a reason: treat it as a conflict.
+            $entry['reason'] = ($outcome['reason'] ?? null) === 'not_run' ? 'not_run' : 'already_running';
+        }
+
+        return $entry;
     }
 
     /**
@@ -863,7 +891,9 @@ class JobScheduler
      * Run all registered jobs manually (ignoring schedule), each under its lock: a job already
      * running elsewhere is skipped rather than run twice.
      *
-     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool}> One entry per job
+     * @return list<array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}> One
+     *     entry per job; `reason` as for {@see runDueJobs()}
      */
     public function runAllJobs(): array
     {
@@ -942,7 +972,9 @@ class JobScheduler
      * its name or uuid. Unlike {@see runJob()}, a task failure is returned, not thrown.
      *
      * @param string $id Task id, e.g. `db:cleanup` or `mem:nightly`
-     * @return array{job: string, ok: bool, error: string|null, skipped: bool}
+     * @return array{job: string, ok: bool, error: string|null, skipped: bool,
+     *     reason?: 'already_running'|'not_run'}
+     *     `reason` as for {@see runDueJobs()}
      * @throws \InvalidArgumentException when no task has the id, or more than one does
      */
     public function runJobById(string $id): array

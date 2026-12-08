@@ -119,6 +119,26 @@ final class SchedulerCommandJobOptionTest extends TestCase
         self::assertSame(['scheduler:job:good'], ConflictingLockManager::$resources);
     }
 
+    public function testALockManagerThatNeverRunsTheTaskPrintsDidNotRun(): void
+    {
+        $command = new class ($this->app->getContainer(), $this->app->getContext()) extends SchedulerCommand {
+            protected function createScheduler(?LockManagerInterface $lockManager): JobScheduler
+            {
+                return new JobSchedulerDouble(new ConflictingLockManager(true), $this->getContext());
+            }
+        };
+        $tester = new CommandTester($command);
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['action' => 'run', '--job' => 'mem:good']));
+        self::assertStringContainsString(
+            'good: did not run (the lock manager did not run it)',
+            $tester->getDisplay()
+        );
+        self::assertStringNotContainsString('already running', $tester->getDisplay());
+        self::assertStringNotContainsString('✓ good', $tester->getDisplay());
+        self::assertSame([], JobSchedulerDouble::$ran);
+    }
+
     public function testJobAndForceTogetherAreRefused(): void
     {
         $tester = $this->tester();
@@ -221,16 +241,24 @@ final class JobSchedulerDouble extends JobScheduler
 }
 
 /**
- * A lock manager whose every lock is held elsewhere: executeWithLock() conflicts without running.
+ * A lock manager whose every lock is held elsewhere: executeWithLock() conflicts without running,
+ * or (`$returnsWithoutRunning`) returns without running and without throwing.
  */
 final class ConflictingLockManager implements LockManagerInterface
 {
     /** @var list<string> */
     public static array $resources = [];
 
+    public function __construct(private readonly bool $returnsWithoutRunning = false)
+    {
+    }
+
     public function executeWithLock(string $resource, callable $callback, ?float $ttl = null): mixed
     {
         self::$resources[] = $resource;
+        if ($this->returnsWithoutRunning) {
+            return null;
+        }
         throw new LockConflictedException('held elsewhere');
     }
 
