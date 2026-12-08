@@ -250,7 +250,8 @@ class JobScheduler
     }
 
     /**
-     * Set `ambiguous` on every in-memory job with this task id: true when more than one has it.
+     * Set `ambiguous` on every loaded job with this task id (`mem:` or `db:`, the latter from
+     * duplicate stored rows): true when more than one has it.
      * With `$warn`, a shared id logs a `Scheduled jobs share an id` warning.
      */
     private function refreshAmbiguity(string $taskId, bool $warn): void
@@ -296,20 +297,7 @@ class JobScheduler
 
         // Replace whatever loadJobsFromDatabase() put in memory for this name (the row and any
         // duplicates) with the one current registration.
-        $removedIds = [];
-        $kept = [];
-        foreach ($this->jobs as $job) {
-            if (($job['name'] ?? null) === $name) {
-                $removedIds[(string) ($job['id'] ?? '')] = true;
-                continue;
-            }
-            $kept[] = $job;
-        }
-        $this->jobs = $kept;
-        // A removed job may have shared its id with one that stays: that one is no longer ambiguous.
-        foreach (array_keys($removedIds) as $removedId) {
-            $this->refreshAmbiguity((string) $removedId, false);
-        }
+        $this->removeJobsNamed($name);
         if ($enabled) {
             $this->jobs[] = [
                 'id' => ScheduleResolver::storedId($name),
@@ -329,6 +317,27 @@ class JobScheduler
         }
 
         return $uuid;
+    }
+
+    /**
+     * Drop every in-memory job with this name. A removed job may have shared its id with one that
+     * stays: that one's `ambiguous` flag is recomputed.
+     */
+    private function removeJobsNamed(string $name): void
+    {
+        $removedIds = [];
+        $kept = [];
+        foreach ($this->jobs as $job) {
+            if (($job['name'] ?? null) === $name) {
+                $removedIds[(string) ($job['id'] ?? '')] = true;
+                continue;
+            }
+            $kept[] = $job;
+        }
+        $this->jobs = $kept;
+        foreach (array_keys($removedIds) as $removedId) {
+            $this->refreshAmbiguity((string) $removedId, false);
+        }
     }
 
     /**
@@ -1004,6 +1013,8 @@ class JobScheduler
     /**
      * A persistent entry whose row is disabled isn't runnable (the resolver excludes it), but its
      * row still follows the config: schedule, handler and parameters refresh, is_enabled stays.
+     * Later duplicate rows of that name are removed (as registerInDatabase() does) and so are the
+     * in-memory jobs loadJobsFromDatabase() made from them, even enabled ones: the first row decides.
      *
      * @param list<array<string, mixed>> $rows
      * @param array<int, mixed> $entries
@@ -1025,6 +1036,7 @@ class JobScheduler
                 (string) $entry['handler_class'],
                 $entry['parameters'] ?? []
             );
+            $this->removeJobsNamed((string) $entry['name']);
         }
     }
 
@@ -1084,7 +1096,8 @@ class JobScheduler
 
     /**
      * Get all registered jobs. Each entry carries its stable `id` (`db:{name}` or `mem:{key}`) and
-     * `ambiguous` (another in-memory job shares the id).
+     * `ambiguous` (another job shares the id: in-memory jobs with one key, or duplicate stored rows
+     * of one name).
      *
      * @return list<array<string, mixed>> List of jobs
      */

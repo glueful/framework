@@ -218,6 +218,32 @@ final class JobSchedulerInventoryTest extends TestCase
         ));
     }
 
+    public function testDisabledFirstRowOfAPersistentEntryDropsItsEnabledDuplicates(): void
+    {
+        $this->boot([$this->entry('x', ['persistence' => true]), $this->entry('other')]);
+        $this->insertRow('x', false, '* * * * *', 'uuid-x-1');
+        $this->insertRow('x', true, '* * * * *', 'uuid-x-2');
+
+        $this->startCapture();
+        $inventory = JobScheduler::inventory($this->context);
+        $inventorySql = implode("\n", $this->captured());
+        self::assertDoesNotMatchRegularExpression('/\b(INSERT|UPDATE|DELETE)\b/i', $inventorySql);
+
+        $jobs = $this->assertInventoryMatchesConstruction();
+
+        self::assertSame(['mem:other'], array_map(static fn ($j) => $j->id, $inventory));
+        self::assertSame(['mem:other'], array_column($jobs, 'id'));
+        self::assertSame([], array_filter(
+            InventoryLoggingScheduler::$logs,
+            static fn (array $l) => $l[1] === 'Scheduled jobs share an id'
+        ));
+        $rows = Connection::fromContext($this->context)->table('scheduled_jobs')
+            ->select(['uuid', 'is_enabled'])->where('name', 'x')->get();
+        self::assertCount(1, $rows);
+        self::assertSame('uuid-x-1', $rows[0]['uuid']);
+        self::assertSame(0, (int) $rows[0]['is_enabled']);
+    }
+
     public function testRegisterInDatabaseRecomputesTheAmbiguityOfRemovedTasks(): void
     {
         $this->boot([]);
