@@ -622,7 +622,12 @@ class JobScheduler
      *
      * Takes the task's lock (when a lock manager is available), runs it through executeJob(), and
      * once the lock is released dispatches exactly one ScheduledJobSucceeded or ScheduledJobFailed.
-     * A lock conflict before the task started is a skip and dispatches nothing.
+     * A lock conflict before the task started is a skip and dispatches nothing, as is a lock
+     * manager that returns without running the task (logged as a warning).
+     *
+     * `Lock error for scheduled job` and its "Lock error: ..." job_executions row mean the lock
+     * itself failed (acquire or release); a task that throws is logged and recorded once, by
+     * executeJob().
      *
      * `throwable` is the original object: for a `run` failure the task's own throwable (never a
      * release exception that replaced it), for `acquire` and `release` the caught throwable.
@@ -682,7 +687,9 @@ class JobScheduler
                         'info',
                         ['job' => $jobName]
                     );
-                } else {
+                } elseif ($e !== $run->taskError) {
+                    // The lock itself failed (acquire or release). The task's own failure is not a
+                    // lock error: executeJob() has already logged and recorded it.
                     $this->log(
                         'Lock error for scheduled job',
                         'error',
@@ -694,6 +701,17 @@ class JobScheduler
                         $this->recordJobExecution($job['uuid'], false, "Lock error: " . $e->getMessage());
                     }
                 }
+            }
+
+            if ($caught === null && !$run->started) {
+                // No conflict, no error, and the task never ran: nothing happened, so it's a skip.
+                $this->log(
+                    'Scheduled job did not run: the lock manager returned without running it',
+                    'warning',
+                    ['job' => $jobName]
+                );
+
+                return ['ok' => true, 'error' => null, 'skipped' => true, 'result' => null, 'throwable' => null];
             }
         }
 
