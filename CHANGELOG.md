@@ -15,7 +15,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
-- With `schedule.database_store` off, the scheduler no longer reads `scheduled_jobs`, and a `persistence: true` task runs in memory with a warning instead of failing.
+- With `schedule.database_store` off, constructing a scheduler, running it and `inventory()` no longer read `scheduled_jobs`, and a `persistence: true` task runs in memory with a warning instead of failing.
 
 ## [1.106.0] - 2026-12-06 — Atik
 

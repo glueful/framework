@@ -291,6 +291,20 @@ final class JobSchedulerInventoryTest extends TestCase
         self::assertSame([], $silenced->getJobs());
     }
 
+    public function testOnlyAnExplicitFalseTurnsTheStoreOff(): void
+    {
+        $this->boot([]);
+        file_put_contents(
+            $this->appPath . '/config/schedule.php',
+            "<?php\nreturn ['database_store' => null, 'jobs' => []];\n"
+        );
+        $this->context = Framework::create($this->appPath)->boot(allowReboot: true)->getContext();
+        $this->insertRow('orphan');
+
+        self::assertSame(['db:orphan'], array_column($this->construct()->getJobs(), 'id'));
+        self::assertSame(['db:orphan'], array_map(static fn ($j) => $j->id, JobScheduler::inventory($this->context)));
+    }
+
     public function testRunJobStillRunsFirstNameMatch(): void
     {
         $this->boot([]);

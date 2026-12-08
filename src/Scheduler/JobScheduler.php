@@ -96,8 +96,9 @@ class JobScheduler
             $this->lockManager = $this->getLockManagerFromContainer();
         }
 
-        // Schema is owned by the core 'glueful/framework:scheduler' migration (registered when
-        // schedule.database_store is true). No lazy runtime DDL — run `php glueful migrate:run`.
+        // Schema is owned by the core 'glueful/framework:scheduler' migration (always registered).
+        // No lazy runtime DDL — run `php glueful migrate:run`. schedule.database_store only controls
+        // whether the scheduler reads and writes the table.
         $this->loadJobsFromDatabase();
         $this->loadCoreJobsFromConfig();
     }
@@ -107,7 +108,7 @@ class JobScheduler
      */
     private static function storeEnabled(?ApplicationContext $context): bool
     {
-        return $context === null || (bool) config($context, 'schedule.database_store', true);
+        return $context === null || config($context, 'schedule.database_store', true) !== false;
     }
 
     /**
