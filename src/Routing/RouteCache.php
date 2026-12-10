@@ -268,8 +268,8 @@ class RouteCache
         $appRoutes = glob(base_path($this->context, 'routes/*.php')) ?: [];
         $files = array_merge($files, $appRoutes);
 
-        // Framework route files
-        $frameworkRoutes = glob(dirname(__DIR__) . '/routes/*.php') ?: [];
+        // Framework route files (package root, not src/)
+        $frameworkRoutes = glob(self::frameworkRoot() . '/routes/*.php') ?: [];
         $files = array_merge($files, $frameworkRoutes);
 
         // App controllers for attribute routing
@@ -285,17 +285,25 @@ class RouteCache
         if ($whitelist !== null) {
             foreach ($whitelist as $name) {
                 $files[] = base_path($this->context, 'config/' . $name);
-                $files[] = dirname(__DIR__) . '/config/' . $name;
+                $files[] = self::frameworkRoot() . '/config/' . $name;
             }
         } else {
             $appConfig = glob(base_path($this->context, 'config/*.php')) ?: [];
             $files = array_merge($files, $appConfig);
 
-            $frameworkConfig = glob(dirname(__DIR__) . '/config/*.php') ?: [];
+            $frameworkConfig = glob(self::frameworkRoot() . '/config/*.php') ?: [];
             $files = array_merge($files, $frameworkConfig);
         }
 
         return array_values(array_unique($files));
+    }
+
+    /**
+     * The framework package root, where its `routes/` and `config/` directories live.
+     */
+    private static function frameworkRoot(): string
+    {
+        return dirname(__DIR__, 2);
     }
 
     /**

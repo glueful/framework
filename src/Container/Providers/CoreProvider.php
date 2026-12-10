@@ -9,6 +9,7 @@ use Glueful\Bindings\Contracts\BindingProvider;
 use Glueful\Container\Definition\FactoryDefinition;
 use Glueful\Container\Definition\AliasDefinition;
 use Glueful\Container\Definition\DefinitionInterface;
+use Glueful\Logging\RequestUserIdResolver;
 
 final class CoreProvider extends BaseServiceProvider
 {
@@ -71,7 +72,7 @@ final class CoreProvider extends BaseServiceProvider
             }
             $logger->pushHandler($handler);
 
-            // Attach StandardLogProcessor with env + version and robust user resolver
+            // Attach StandardLogProcessor with env + version and the request's user id
             try {
                 $env = (string) (
                     (function_exists('config') ? config($this->context, 'app.env', null) : null)
@@ -97,89 +98,9 @@ final class CoreProvider extends BaseServiceProvider
                     }
                 }
 
-                $userIdResolver = function (): ?string {
-                    try {
-                        // Priority: Request attribute user via global container
-                        if ($this->context->hasContainer()) {
-                            $c = $this->context->getContainer();
-                            if ($c->has('request')) {
-                                $req = $c->get('request');
-                                if (is_object($req) && method_exists($req, 'get')) {
-                                    // Symfony Request: attributes bag
-                                    if (property_exists($req, 'attributes') && $req->attributes->has('user')) {
-                                        $user = $req->attributes->get('user');
-                                        if (is_object($user)) {
-                                            foreach (['getId','id','getUuid','uuid'] as $m) {
-                                                if (method_exists($user, $m)) {
-                                                    /** @phpstan-ignore-next-line */
-                                                    $id = $user->{$m}();
-                                                    if (is_scalar($id)) {
-                                                        return (string) $id;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // AuthenticationService current user if available
-                        $authServiceClass = \Glueful\Auth\AuthenticationService::class;
-                        if (function_exists('has_service') && has_service($this->context, $authServiceClass)) {
-                            $auth = app($this->context, $authServiceClass);
-                            if (method_exists($auth, 'getCurrentUser')) {
-                                $u = $auth->getCurrentUser();
-                                if ($u && method_exists($u, 'getId')) {
-                                    $id = $u->getId();
-                                    return is_scalar($id) ? (string) $id : null;
-                                }
-                            }
-                        }
-
-                        // JWT header if present
-                        if (isset($_SERVER['HTTP_AUTHORIZATION'])) {
-                            $authHeader = (string) $_SERVER['HTTP_AUTHORIZATION'];
-                            if (str_starts_with($authHeader, 'Bearer ')) {
-                                $token = substr($authHeader, 7);
-                                $tokenManagerClass = \Glueful\Auth\TokenManager::class;
-                                if (function_exists('has_service') && has_service($this->context, $tokenManagerClass)) {
-                                    $tm = app($this->context, $tokenManagerClass);
-                                    if (method_exists($tm, 'validateToken')) {
-                                        $payload = $tm->validateToken($token);
-                                        if (is_array($payload)) {
-                                            if (isset($payload['sub'])) {
-                                                return (string) $payload['sub'];
-                                            }
-                                            if (isset($payload['user_id'])) {
-                                                return (string) $payload['user_id'];
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Laravel-style helper if present
-                        if (function_exists('auth')) {
-                            /** @var callable():(object|null) $f */
-                            $f = 'auth';
-                            $guard = $f();
-                            if (
-                                is_object($guard) &&
-                                method_exists($guard, 'check') &&
-                                method_exists($guard, 'id') &&
-                                $guard->check()
-                            ) {
-                                $id = $guard->id();
-                                return is_scalar($id) ? (string) $id : null;
-                            }
-                        }
-                    } catch (\Throwable) {
-                        // ignore resolver errors
-                    }
-                    return null;
-                };
+                // Passive: the identity the auth middleware already put on the request. Logging
+                // never authenticates, validates a token or builds an auth service.
+                $userIdResolver = new RequestUserIdResolver($this->context);
 
                 $logger->pushProcessor(new \Glueful\Logging\StandardLogProcessor($env, $version, $userIdResolver));
             } catch (\Throwable) {

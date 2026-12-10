@@ -679,7 +679,6 @@ class Connection implements DatabaseInterface
             $queryLogger
         );
 
-        $resultProcessor = new \Glueful\Database\Execution\ResultProcessor();
         $queryValidator = new \Glueful\Database\Features\QueryValidator();
         $queryPurpose = new \Glueful\Database\Features\QueryPurpose();
 
@@ -720,7 +719,6 @@ class Connection implements DatabaseInterface
             $queryModifiers,
             $transactionManager,
             $queryExecutor,
-            $resultProcessor,
             $paginationBuilder,
             $softDeleteHandler,
             $queryValidator,

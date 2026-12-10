@@ -16,7 +16,6 @@ use Glueful\Database\Query\Interfaces\JoinClauseInterface;
 use Glueful\Database\Query\Interfaces\QueryModifiersInterface;
 use Glueful\Database\Transaction\Interfaces\TransactionManagerInterface;
 use Glueful\Database\Execution\Interfaces\QueryExecutorInterface;
-use Glueful\Database\Execution\Interfaces\ResultProcessorInterface;
 use Glueful\Database\Features\Interfaces\PaginationBuilderInterface;
 use Glueful\Database\Features\Interfaces\SoftDeleteHandlerInterface;
 use Glueful\Database\Features\Interfaces\QueryValidatorInterface;
@@ -57,8 +56,6 @@ class QueryBuilder implements QueryBuilderInterface
      * @param QueryModifiersInterface     $queryModifiers     Manages ORDER BY, GROUP BY, HAVING, LIMIT
      * @param TransactionManagerInterface $transactionManager Handles database transactions and savepoints
      * @param QueryExecutorInterface      $queryExecutor      Executes queries and manages database connections
-     * @param ResultProcessorInterface    $resultProcessor    Deprecated and unused (the executor fetches rows
-     *                                                        itself); kept for BC, removed in the next major
      * @param PaginationBuilderInterface  $paginationBuilder  Handles query pagination and counting
      * @param SoftDeleteHandlerInterface  $softDeleteHandler  Manages soft delete functionality
      * @param QueryValidatorInterface     $queryValidator     Validates table names, fields, and SQL safety
@@ -75,8 +72,6 @@ class QueryBuilder implements QueryBuilderInterface
         private QueryModifiersInterface $queryModifiers,
         private TransactionManagerInterface $transactionManager,
         private QueryExecutorInterface $queryExecutor,
-        // @phpstan-ignore property.onlyWritten (deprecated; stored only so clone() can forward it)
-        private ResultProcessorInterface $resultProcessor,
         private PaginationBuilderInterface $paginationBuilder,
         private SoftDeleteHandlerInterface $softDeleteHandler,
         private QueryValidatorInterface $queryValidator,
@@ -1161,7 +1156,6 @@ class QueryBuilder implements QueryBuilderInterface
             // The executor carries the query purpose; a shared one let a clone's withPurpose() tag
             // the original's queries. It holds the connection by reference, so this is cheap.
             clone $this->queryExecutor,
-            $this->resultProcessor,
             $this->paginationBuilder,
             $this->softDeleteHandler,
             $this->queryValidator,
