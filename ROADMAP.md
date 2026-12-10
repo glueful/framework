@@ -23,6 +23,13 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.108.1 — Azha (Released 2026-12-10)
+- **PostgreSQL soft-delete detection via `pg_catalog`** — resolves the table as the query does (search_path, schema
+  qualifier, quoted case); a same-named table in another schema no longer decides, a qualified table is filtered,
+  and the per-table lookup is ~6x cheaper.
+- **Aggregates quote identifiers** — `count()`/`exists()`/`max()` quote the table and `max()` its column like `get()`.
+- Notes: patch; no schema changes.
+
 ### 1.108.0 — Azha (Released 2026-12-10)
 - **Lazy per-request resets** — `TracksResolvedServices::isResolved()` on the runtime and compiled containers; the
   request lifecycle resets only services already built, so public requests build no auth, database or PSR-7 stack.
