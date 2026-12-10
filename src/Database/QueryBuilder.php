@@ -1221,8 +1221,9 @@ class QueryBuilder implements QueryBuilderInterface
      */
     private function buildCountQuery(): string
     {
-        $table = $this->state->getTableOrFail();
-        $sql = "SELECT COUNT(*) as count FROM {$table}";
+        // The table quoted as get() quotes it: bare, a reserved word or (on PostgreSQL) a
+        // mixed-case name broke here while get() worked.
+        $sql = 'SELECT COUNT(*) as count' . $this->selectBuilder->buildFromClause($this->state);
         $sql .= $this->joinClause->toSql();
         $sql .= $this->whereClause->toSql();
 
@@ -1234,8 +1235,8 @@ class QueryBuilder implements QueryBuilderInterface
      */
     private function buildMaxQuery(string $column): string
     {
-        $table = $this->state->getTableOrFail();
-        $sql = "SELECT MAX({$column}) as max_value FROM {$table}";
+        $sql = 'SELECT MAX(' . $this->selectBuilder->formatColumnReference($column) . ') as max_value'
+            . $this->selectBuilder->buildFromClause($this->state);
         $sql .= $this->joinClause->toSql();
         $sql .= $this->whereClause->toSql();
 

@@ -276,9 +276,16 @@ class SoftDeleteHandler implements SoftDeleteHandlerInterface
                     break;
 
                 case 'pgsql':
-                    $sql = "SELECT COUNT(*) FROM information_schema.columns 
-                           WHERE table_name = ? AND column_name = ?";
-                    $params = [$table, $this->deletedAtColumn];
+                    // Resolve the table exactly as the query will: the same quoted identifier
+                    // (case kept, schema qualifier honoured) through the connection's
+                    // search_path. information_schema matched the bare name in any schema, so a
+                    // same-named table elsewhere decided for this one and a qualified name never
+                    // matched; it was also about 6x slower. to_regclass() is NULL for a table
+                    // that doesn't exist. The answer is cached per connection, so a
+                    // search_path changed mid-connection is not seen.
+                    $sql = "SELECT COUNT(*) FROM pg_attribute "
+                        . "WHERE attrelid = to_regclass(?) AND attname = ? AND NOT attisdropped";
+                    $params = [$this->driver->wrapIdentifier($table), $this->deletedAtColumn];
                     break;
 
                 case 'sqlite':

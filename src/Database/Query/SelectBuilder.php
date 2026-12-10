@@ -129,9 +129,22 @@ class SelectBuilder implements SelectBuilderInterface
         );
 
         $sql = ($state->isDistinct() ? 'SELECT DISTINCT ' : 'SELECT ') . $columns;
-        $sql .= ' FROM ' . $this->driver->wrapIdentifier($table);
+        $sql .= $this->buildFromClause($state);
 
         return $sql;
+    }
+
+    /**
+     * ` FROM <table>`, quoted as SELECT quotes it; used by the aggregate queries too.
+     */
+    public function buildFromClause(QueryStateInterface $state): string
+    {
+        return ' FROM ' . $this->driver->wrapIdentifier($state->getTableOrFail());
+    }
+
+    public function formatColumnReference(string $column): string
+    {
+        return $this->formatColumn($column);
     }
 
     /**
