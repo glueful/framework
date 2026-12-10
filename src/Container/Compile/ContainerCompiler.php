@@ -399,7 +399,10 @@ namespace {$namespace};
 use Psr\Container\ContainerInterface;
 use Psr\Container\NotFoundExceptionInterface;
 
-final class {$className} implements ContainerInterface, \\Glueful\\Container\\RebindableContainer
+final class {$className} implements
+    ContainerInterface,
+    \\Glueful\\Container\\RebindableContainer,
+    \\Glueful\\Container\\TracksResolvedServices
 {
     /** DefinitionSignature::of() the definitions this container was compiled from ('' = unsigned). */
     public const DEFINITIONS_SIGNATURE = {$signatureStr};
@@ -451,6 +454,12 @@ final class {$className} implements ContainerInterface, \\Glueful\\Container\\Re
             \$this->runtimeValues[\$id] = \$value;
         }
         return \$this;
+    }
+
+    public function isResolved(string \$id): bool
+    {
+        // Runtime values are live objects handed in at construction: they already exist.
+        return isset(\$this->singletons[\$id]) || isset(\$this->runtimeValues[\$id]);
     }
 
     public function has(string \$id): bool

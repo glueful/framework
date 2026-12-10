@@ -47,14 +47,15 @@ class JwtAuthenticationProvider implements AuthenticationProviderInterface
         $this->lastError = null;
 
         try {
-            $token = $this->extractTokenFromRequest();
-
-            // Fallback: extract from the Symfony Request directly
+            // The request being authenticated first; the RequestContext lookup (and the
+            // getallheaders()/query-string fallbacks) only when it carries no bearer token.
+            $token = null;
+            $authHeader = $request->headers->get('Authorization', '') ?? '';
+            if ($authHeader !== '' && preg_match('/Bearer\s+(.+)/i', $authHeader, $matches) === 1) {
+                $token = trim($matches[1]);
+            }
             if ($token === null || $token === '') {
-                $authHeader = $request->headers->get('Authorization', '') ?? '';
-                if ($authHeader !== '' && preg_match('/Bearer\s+(.+)/i', $authHeader, $matches) === 1) {
-                    $token = trim($matches[1]);
-                }
+                $token = $this->extractTokenFromRequest();
             }
 
             if ($token === null || $token === '') {
@@ -62,18 +63,18 @@ class JwtAuthenticationProvider implements AuthenticationProviderInterface
                 return null;
             }
 
-            // Validate token and get session data using SessionStore via DI
-            $sessionStore = $this->getSessionStore();
-            $sessionData = $sessionStore->getByAccessToken($token);
-            if ($sessionData === null) {
+            // Verify the signature and expiry before any cache or database read: a forged,
+            // malformed or expired token is refused without I/O.
+            $payload = self::verifiedPayload($token);
+            if ($payload === null) {
                 $this->lastError = 'Invalid or expired authentication token';
                 return null;
             }
 
-            // Decode JWT token to get the full user data
-            $payload = JWTService::decode($token);
-            if ($payload === null) {
-                $this->lastError = 'Invalid JWT token payload';
+            // Then the server-side session the token belongs to (revocation, versioning).
+            $sessionData = $this->getSessionStore()->getByAccessToken($token);
+            if ($sessionData === null) {
+                $this->lastError = 'Invalid or expired authentication token';
                 return null;
             }
 
@@ -102,6 +103,23 @@ class JwtAuthenticationProvider implements AuthenticationProviderInterface
             return $userData;
         } catch (\Throwable $e) {
             $this->lastError = 'Authentication error: ' . $e->getMessage();
+            return null;
+        }
+    }
+
+    /**
+     * The token's claims when its signature and expiry verify, else null.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function verifiedPayload(string $token): ?array
+    {
+        if (substr_count($token, '.') !== 2) {
+            return null;
+        }
+        try {
+            return JWTService::decode($token);
+        } catch (\Throwable) {
             return null;
         }
     }

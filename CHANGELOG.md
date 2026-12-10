@@ -8,6 +8,35 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.108.0] - 2026-12-10 — Azha
+
+Public requests stop building the auth stack, logging stops authenticating, forged tokens are refused without I/O, and framework route changes invalidate the route cache.
+
+### Added
+
+- **`Glueful\Container\TracksResolvedServices::isResolved($id)`**, implemented by the runtime and the compiled container: whether a shared service already exists, without building it. A compiled container written by an earlier release doesn't implement it; code checking for the interface falls back to `has()` until the container is recompiled.
+
+### Changed
+
+- **The per-request resets only touch services this process has already built.** They called `has()` then `get()` on the session store, token manager, auth guard and request context, which built all four, and the PSR-7 request, database connection and cache behind them, on every request, including public ones that never authenticate. A service first built mid-request is still reset at the next request boundary.
+- **A log record's `user_id` comes only from the identity already on the request** (`auth.user`, then the legacy `user` attribute), through the new `Glueful\Logging\RequestUserIdResolver`. Resolving it used to build the authentication service and validate the request's bearer token again on every record. A request that hasn't been authenticated (a public route, or one refused before authentication) now logs no `user_id`, even when it carries a bearer token.
+- **`JwtAuthenticationProvider` verifies a token's signature and expiry before asking the session store about it**, so a forged, malformed or expired token is refused without a cache or database read. It reads the token from the request being authenticated first, and only then from `RequestContext` and its fallbacks. A token that fails verification now reports `Invalid or expired authentication token`.
+
+### Removed
+
+- **`Glueful\Database\Execution\ResultProcessor`, `ResultProcessorInterface` and `QueryBuilder`'s `$resultProcessor` constructor argument.** Deprecated and unused (the query executor fetches rows itself), it was still built for every query. Code that constructs a `QueryBuilder` directly drops that argument; the arguments after it move up one place.
+
+### Fixed
+
+- **The compiled route table is invalidated when the framework's own route or config files change.** `RouteCache` looked for them under `src/routes` and `src/config` instead of the package root, so they never reached the cache signature: after a framework upgrade that changed one of its route files or config defaults, an app kept serving the table compiled before it until the cache was cleared by hand. The first boot after upgrading rebuilds the table once. `ROUTE_CACHE_CONFIG_WHITELIST` now names the framework's copy of each listed config file too.
+
+### Upgrade Notes
+
+- Code that constructs a `QueryBuilder` directly drops the `$resultProcessor` argument (the one after `$queryExecutor`); none of the framework's extensions do.
+- Run `php glueful container:compile` after upgrading so production's compiled container gains `isResolved()`; until then the request resets build services as before.
+- Logs from requests that were never authenticated no longer carry `user_id`, even with a bearer token present.
+- The first boot after upgrading rebuilds the route cache once.
+
 ## [1.107.0] - 2026-12-08 — Atlas
 
 Scheduled tasks get stable ids, one outcome event per run, and `queue:scheduler run --job`.

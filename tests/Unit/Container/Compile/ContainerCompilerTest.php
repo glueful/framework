@@ -37,6 +37,30 @@ final class ContainerCompilerTest extends TestCase
         self::assertSame($made, $c->get('svc'), 'shared factories are memoized');
     }
 
+    public function testTheCompiledContainerSaysWhatItHasBuiltWithoutBuildingIt(): void
+    {
+        $context = new ApplicationContext('/tmp', 'production');
+        $c = $this->compiled([
+            'svc' => new FactoryDefinition('svc', [CompilerFixtureFactory::class, 'make']),
+            'fresh' => new FactoryDefinition('fresh', [CompilerFixtureFactory::class, 'make'], shared: false),
+            ApplicationContext::class => new ValueDefinition(ApplicationContext::class, $context),
+        ]);
+
+        self::assertInstanceOf(\Glueful\Container\TracksResolvedServices::class, $c);
+        self::assertFalse($c->isResolved('svc'));
+        $c->get('svc');
+        self::assertTrue($c->isResolved('svc'));
+
+        $c->get('fresh');
+        self::assertFalse($c->isResolved('fresh'), 'non-shared: never held');
+        self::assertTrue($c->isResolved(ApplicationContext::class), 'runtime values already exist');
+
+        $c->load(['svc' => new FactoryDefinition('svc', [CompilerFixtureFactory::class, 'make'])]);
+        self::assertFalse($c->isResolved('svc'), 'a re-pin forgets the compiled instance');
+        $c->get('svc');
+        self::assertTrue($c->isResolved('svc'));
+    }
+
     public function testStringFactoryCompilesAndNonSharedFactoriesRebuild(): void
     {
         $c = $this->compiled([

@@ -8,7 +8,7 @@ use Glueful\Container\Definition\{DefinitionInterface, ValueDefinition, FactoryD
 use Glueful\Container\Exception\{ContainerException, NotFoundException};
 use Psr\Container\ContainerInterface as PsrContainer;
 
-final class Container implements RebindableContainer
+final class Container implements RebindableContainer, TracksResolvedServices
 {
     /** @var array<string, DefinitionInterface> */
     private array $definitions = [];
@@ -33,6 +33,21 @@ final class Container implements RebindableContainer
     public function has(string $id): bool
     {
         return isset($this->singletons[$id]) || isset($this->definitions[$id]) || ($this->delegate?->has($id) ?? false);
+    }
+
+    public function isResolved(string $id): bool
+    {
+        if (isset($this->singletons[$id])) {
+            return true;
+        }
+        if (isset($this->definitions[$id]) || $this->delegate === null) {
+            return false;
+        }
+        // A delegate that can't tell is treated as having built it: callers then fall back to
+        // get(), which is what they did before this check existed.
+        return $this->delegate instanceof TracksResolvedServices
+            ? $this->delegate->isResolved($id)
+            : $this->delegate->has($id);
     }
 
     public function get(string $id): mixed

@@ -23,6 +23,16 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.108.0 — Azha (Released 2026-12-10)
+- **Lazy per-request resets** — `TracksResolvedServices::isResolved()` on the runtime and compiled containers; the
+  request lifecycle resets only services already built, so public requests build no auth, database or PSR-7 stack.
+- **Passive log `user_id`** — `RequestUserIdResolver` reads the identity already on the request; logging never
+  authenticates or validates a token.
+- **JWT verified before the session lookup** — forged, malformed or expired tokens are refused without I/O.
+- Fixed: the route cache signature now covers the framework's own `routes/` and `config/`.
+- Removed: deprecated `ResultProcessor` and `QueryBuilder`'s `$resultProcessor` argument.
+- Notes: minor; no schema changes; recompile the container after upgrading.
+
 ### 1.107.0 — Atlas (Released 2026-12-08)
 - **Stable scheduled-task ids** — `db:{name}` / `mem:{key}` (optional `id` on config entries and `register()`),
   shared ids marked `ambiguous`; read-only `JobScheduler::inventory()` via the pure `ScheduleResolver`.

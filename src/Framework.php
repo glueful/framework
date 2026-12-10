@@ -13,6 +13,8 @@ use Psr\Container\ContainerInterface;
 use Glueful\Container\Support\LazyInitializer;
 use Glueful\Container\Bootstrap\ContainerFactory;
 use Glueful\Container\RebindableContainer;
+use Glueful\Container\TracksResolvedServices;
+use Glueful\Logging\RequestUserIdResolver;
 use Glueful\Container\Definition\FactoryDefinition;
 use Glueful\Container\Definition\ValueDefinition;
 use Glueful\Routing\RouteManifest;
@@ -356,29 +358,36 @@ class Framework
             }
 
             $container = $ctx->getContainer();
+            // Only services this process has already built carry state to reset. Asking has() and
+            // then get() would construct them (and the database, cache and PSR-7 request they
+            // depend on) on every request, including public ones that never touch auth. A
+            // container that can't tell falls back to has(), as before.
+            $built = static fn(string $id): bool => $container instanceof TracksResolvedServices
+                ? $container->isResolved($id)
+                : $container->has($id);
 
-            if ($container->has(SessionStore::class)) {
+            if ($built(SessionStore::class)) {
                 $store = $container->get(SessionStore::class);
                 if (method_exists($store, 'resetRequestCache')) {
                     $store->resetRequestCache();
                 }
             }
 
-            if ($container->has(TokenManager::class)) {
+            if ($built(TokenManager::class)) {
                 $tm = $container->get(TokenManager::class);
                 if (method_exists($tm, 'resetRequestCache')) {
                     $tm->resetRequestCache();
                 }
             }
 
-            if ($container->has(AuthenticationGuard::class)) {
+            if ($built(AuthenticationGuard::class)) {
                 $guard = $container->get(AuthenticationGuard::class);
                 if (method_exists($guard, 'reset')) {
                     $guard->reset();
                 }
             }
 
-            if ($container->has(RequestContext::class)) {
+            if ($built(RequestContext::class)) {
                 $rc = $container->get(RequestContext::class);
                 if (method_exists($rc, 'reset')) {
                     // The request Application::handle() bound, not the globals: a worker server
@@ -685,26 +694,8 @@ class Framework
             $logger = $this->requireContainer()->get(LoggerInterface::class);
 
             if ($logger instanceof \Monolog\Logger) {
-                $userIdResolver = function (): ?string {
-                    try {
-                        if (function_exists('auth')) {
-                            /** @var callable():(object|null) $authFunction */
-                            $authFunction = 'auth';
-                            $auth = $authFunction();
-                            if (
-                                is_object($auth) &&
-                                method_exists($auth, 'check') &&
-                                method_exists($auth, 'id') &&
-                                $auth->check()
-                            ) {
-                                return (string) $auth->id();
-                            }
-                        }
-                    } catch (\Throwable) {
-                        // Ignore auth errors during logging
-                    }
-                    return null;
-                };
+                // Passive: the identity already on the request, never an auth lookup per record.
+                $userIdResolver = new RequestUserIdResolver($this->requireContext());
 
                 $logger->pushProcessor(new \Glueful\Logging\StandardLogProcessor(
                     $this->environment,
