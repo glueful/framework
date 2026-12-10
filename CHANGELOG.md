@@ -8,6 +8,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+
+- **PostgreSQL: the soft-delete filter resolves a table the way the query does.** Whether a table has `deleted_at` was looked up in `information_schema.columns` by bare name in any schema. A same-named table in another schema decided for this one (a query on a table without `deleted_at` then failed with an undefined-column error), and a schema-qualified name (`app.orders`) never matched, so its deleted rows were returned and deletes were hard. It now asks `pg_catalog` for the same quoted identifier through the connection's `search_path`, which honours a schema qualifier and case-preserved names. It is also cheaper: about 130 µs per table against about 780 µs (median on a local PostgreSQL 19, mostly warm queries on fresh connections), and every request pays it once for each distinct table it reads. The answer is still cached per connection, so a `search_path` changed mid-connection is not picked up; keep it fixed (`DB_PGSQL_SCHEMA`). MySQL and SQLite are unchanged.
+- **`count()`, `exists()` and `max()` quote the table, and `max()` its column, the way `get()` does.** They put both into the SQL bare, so a table or column named with a reserved word (`check`, `order`) failed there on every driver while `get()` worked, and on PostgreSQL a mixed-case table or column was folded to lowercase and not found. The select builder gains `buildFromClause()` and `formatColumnReference()` (also on `SelectBuilderInterface`), which these use.
+
 ## [1.108.0] - 2026-12-10 — Azha
 
 Public requests stop building the auth stack, logging stops authenticating, forged tokens are refused without I/O, and framework route changes invalidate the route cache.

@@ -68,4 +68,14 @@ interface SelectBuilderInterface
      * Build the row-lock clause for the state's lock mode on this driver ('' when none applies)
      */
     public function buildLockClause(\Glueful\Database\Query\Interfaces\QueryStateInterface $state): string;
+
+    /**
+     * ` FROM <table>`, the table quoted as SELECT quotes it (schema qualifier and alias included)
+     */
+    public function buildFromClause(\Glueful\Database\Query\Interfaces\QueryStateInterface $state): string;
+
+    /**
+     * A column reference quoted as SELECT quotes it (`col`, `table.col`, `*`)
+     */
+    public function formatColumnReference(string $column): string;
 }
