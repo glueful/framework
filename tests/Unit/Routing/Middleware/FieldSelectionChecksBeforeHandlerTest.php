@@ -52,9 +52,8 @@ final class FieldSelectionChecksBeforeHandlerTest extends TestCase
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(0, $this->handlerRuns, 'the handler must not run');
         $body = json_decode((string) $response->getContent(), true);
-        self::assertSame('INVALID_SYNTAX', $body['error']['code']);
-        self::assertSame("Invalid field selection at position {$position}.", $body['error']['message']);
-        self::assertSame(['reason' => 'INVALID_SYNTAX', 'position' => $position], $body['error']['meta']);
+        self::assertSame("Invalid field selection at position {$position}.", $body['message']);
+        self::assertSame(['reason' => 'INVALID_SYNTAX', 'position' => $position], $body['error']['details']);
     }
 
     public function testASelectionTooDeepIsRefusedBeforeTheHandler(): void
@@ -63,7 +62,7 @@ final class FieldSelectionChecksBeforeHandlerTest extends TestCase
 
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(0, $this->handlerRuns);
-        self::assertSame('DEPTH_EXCEEDED', json_decode((string) $response->getContent(), true)['error']['code']);
+        self::assertSame('DEPTH_EXCEEDED', json_decode((string) $response->getContent(), true)['error']['details']['reason']);
     }
 
     public function testTooManyFieldsAreRefusedBeforeTheHandler(): void
@@ -72,7 +71,7 @@ final class FieldSelectionChecksBeforeHandlerTest extends TestCase
 
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(0, $this->handlerRuns);
-        self::assertSame('FIELDS_LIMIT', json_decode((string) $response->getContent(), true)['error']['code']);
+        self::assertSame('FIELDS_LIMIT', json_decode((string) $response->getContent(), true)['error']['details']['reason']);
     }
 
     public function testAnUnknownFieldUnderAStrictWhitelistIsRefusedBeforeTheHandler(): void
@@ -81,7 +80,7 @@ final class FieldSelectionChecksBeforeHandlerTest extends TestCase
 
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(0, $this->handlerRuns);
-        self::assertSame('INVALID_FIELDS', json_decode((string) $response->getContent(), true)['error']['code']);
+        self::assertSame('INVALID_FIELDS', json_decode((string) $response->getContent(), true)['error']['details']['reason']);
     }
 
     public function testAValidSelectionStillRunsTheHandlerOnceAndProjects(): void

@@ -128,6 +128,16 @@ final class Projector
         // caller relies on them here)
         $this->guardTree($tree, $selector, $allowedFields);
 
+        // `*` left unexpanded means there is no whitelist to expand it into: it selects every
+        // field, so the data is returned whole (`*,author.name` keeps `author` whole too). It
+        // returned `[]`, matching no field named "*". A whitelist has already replaced it.
+        if ($tree->has('*')) {
+            $duration = $this->metrics->endTimer('projection');
+            $memoryUsed = memory_get_usage(true) - $startMemory;
+            $this->metrics->recordProjectionMetrics($itemCount, 0, $duration, $memoryUsed, ['fast_path' => true]);
+            return $data;
+        }
+
         // Detect potential N+1 queries
         $this->detectN1Queries($tree, $data);
 

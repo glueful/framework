@@ -10,6 +10,7 @@ use Glueful\Support\FieldSelection\Parsers\GraphQLProjectionParser;
 use Glueful\Support\FieldSelection\Parsers\RestProjectionParser;
 use Glueful\Support\FieldSelection\{FieldSelector, FieldTree, Projector, FieldNode};
 use Glueful\Support\FieldSelection\Exceptions\InvalidFieldSelectionException;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Glueful\Support\SensitiveParamRedactor;
@@ -138,7 +139,13 @@ final class FieldSelectionMiddleware implements RouteMiddleware
                 $payload['data'] = $projected;
                 $projected = $payload;
             }
-            $response->setContent((string)json_encode($projected));
+            if ($response instanceof JsonResponse) {
+                // Encode with the response's own options, so a selected response reads as the
+                // whole one does: plain json_encode() escaped `/` and non-ASCII characters.
+                $response->setData($projected);
+            } else {
+                $response->setContent((string)json_encode($projected));
+            }
 
             // Optional debug header (guarded)
             if ($request->query->getBoolean('fields_debug')) {
@@ -183,6 +190,13 @@ final class FieldSelectionMiddleware implements RouteMiddleware
         // Conditions such as if(owner)/if(public) evaluate against a single record's data.
         $data = \is_array($payload) && !array_is_list($payload) ? $payload : [];
         $filtered = $selector->tree->applyAdvancedWhitelist($whitelist, $context, $data);
+        // `*` has been expanded into the paths the patterns allow. Left in the tree, the projector
+        // would read it as "every field" and get around the patterns (`*,-password`).
+        if ($filtered->has('*')) {
+            $roots = $filtered->roots();
+            unset($roots['*']);
+            $filtered = FieldTree::fromRoots($roots);
+        }
 
         if ($selector->strict) {
             $rejected = array_values(array_filter(

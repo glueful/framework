@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace Glueful\Support\FieldSelection\Exceptions;
 
+use Glueful\Http\Exceptions\Contracts\RenderableException;
+use Glueful\Http\Response;
 use RuntimeException;
-use Symfony\Component\HttpFoundation\JsonResponse;
-use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\Request;
 
-final class InvalidFieldSelectionException extends RuntimeException
+/**
+ * A `?fields=` selection that cannot be served: a `400` in the standard error envelope, with the
+ * reason and its members (`position`, `max`, `got`, `unknown`, ...) in `error.details`. Rendered
+ * the same by FieldSelectionMiddleware and, when thrown elsewhere, by the exception handler.
+ */
+final class InvalidFieldSelectionException extends RuntimeException implements RenderableException
 {
     /** @param array<string,mixed> $meta */
     private function __construct(string $message, private array $meta = [])
@@ -59,14 +65,24 @@ final class InvalidFieldSelectionException extends RuntimeException
         ]);
     }
 
+    /**
+     * The reason (`INVALID_SYNTAX`, `DEPTH_EXCEEDED`, ...) and its members, as `error.details`
+     * carries them.
+     *
+     * @return array<string, mixed>
+     */
+    public function details(): array
+    {
+        return $this->meta;
+    }
+
+    public function render(?Request $request = null): Response
+    {
+        return Response::error($this->getMessage(), Response::HTTP_BAD_REQUEST, $this->meta);
+    }
+
     public function toResponse(): Response
     {
-        return new JsonResponse([
-            'error' => [
-                'code' => $this->meta['reason'] ?? 'FIELD_SELECTION_ERROR',
-                'message' => $this->getMessage(),
-                'meta' => $this->meta,
-            ],
-        ], 400);
+        return $this->render();
     }
 }
