@@ -149,8 +149,7 @@ final class RequestDataHydrator
                     if ($result['ok']) {
                         $coerced[$i] = $result['value'];
                     } else {
-                        $errors["{$name}.{$i}"][] = $result['error']
-                            ?? "The {$name}.{$i} field must be of type {$of->type}.";
+                        $errors["{$name}.{$i}"][] = $result['error'] ?? self::expectedType($of->type);
                     }
                 }
                 $validated[$name] = $coerced;
@@ -197,7 +196,9 @@ final class RequestDataHydrator
                 && !$param->allowsNull()
                 && !isset($errors[$name])
             ) {
-                $errors[$name][] = "The {$name} field is required.";
+                // The `required` rule's wording, so a missing field reads the same with or
+                // without one, at any depth (the key, not the message, names the field).
+                $errors[$name][] = 'This field is required.';
             }
         }
 
@@ -270,6 +271,22 @@ final class RequestDataHydrator
         };
     }
 
+    /**
+     * The message for a value that is not of a PHP type, in the JSON names clients know: one
+     * wording whether the value came from the body, the path or the query string.
+     */
+    private static function expectedType(string $phpType): string
+    {
+        $name = match ($phpType) {
+            'int' => 'integer',
+            'float' => 'number',
+            'bool' => 'boolean',
+            default => $phpType,
+        };
+
+        return "Expected type {$name}.";
+    }
+
     private static function isIntParam(\ReflectionParameter $param): bool
     {
         $type = $param->getType();
@@ -327,10 +344,10 @@ final class RequestDataHydrator
         // coerce() has turned numeric values into int/float and scalars into strings; what is
         // left is accepted only as PHP's own argument conversion would (a bool for a number).
         return match ($type->getName()) {
-            'int' => is_int($value) || is_bool($value) ? null : 'Expected type integer.',
-            'float' => is_float($value) || is_int($value) || is_bool($value) ? null : 'Expected type number.',
-            'string' => is_string($value) ? null : 'Expected type string.',
-            'array' => is_array($value) ? null : 'Expected type array.',
+            'int' => is_int($value) || is_bool($value) ? null : self::expectedType('int'),
+            'float' => is_float($value) || is_int($value) || is_bool($value) ? null : self::expectedType('float'),
+            'string' => is_string($value) ? null : self::expectedType('string'),
+            'array' => is_array($value) ? null : self::expectedType('array'),
             default => null,
         };
     }
@@ -347,11 +364,10 @@ final class RequestDataHydrator
             return ['value' => $value, 'error' => null];
         }
 
-        $name = $param->getName();
         switch ($type->getName()) {
             case 'int':
                 if (preg_match('/^-?\d+$/', $value) !== 1) {
-                    return ['value' => null, 'error' => "The {$name} field must be an integer."];
+                    return ['value' => null, 'error' => self::expectedType('int')];
                 }
                 $int = self::intFromDigits($value);
                 return $int !== null
@@ -360,12 +376,12 @@ final class RequestDataHydrator
             case 'float':
                 return is_numeric($value)
                     ? ['value' => (float) $value, 'error' => null]
-                    : ['value' => null, 'error' => "The {$name} field must be a number."];
+                    : ['value' => null, 'error' => self::expectedType('float')];
             case 'bool':
                 $bool = filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE);
                 return $bool !== null
                     ? ['value' => $bool, 'error' => null]
-                    : ['value' => null, 'error' => "The {$name} field must be true or false."];
+                    : ['value' => null, 'error' => self::expectedType('bool')];
             default:
                 return ['value' => $value, 'error' => null];
         }

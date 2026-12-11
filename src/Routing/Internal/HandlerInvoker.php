@@ -6,12 +6,12 @@ namespace Glueful\Routing\Internal;
 
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Controllers\BaseController;
+use Glueful\Http\Exceptions\Client\BadRequestException;
 use Glueful\Routing\Attributes\ResponseStatus;
 use Glueful\Support\FieldSelection\FieldSelector;
 use Glueful\Support\FieldSelection\Projector;
 use Glueful\Validation\Contracts\RequestData;
 use Glueful\Validation\RequestDataHydrator;
-use Glueful\Validation\ValidationException;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -191,19 +191,9 @@ final class HandlerInvoker
                 // resolution, so a RequestData class is never treated as a service).
                 // v1: JSON body only, no form fallback.
                 if (is_a($typeName, RequestData::class, true)) {
-                    $raw = (string) $request->getContent();
-                    if ($raw === '') {
-                        $body = [];
-                    } else {
-                        $decoded = json_decode($raw, true);
-                        if (!is_array($decoded)) {
-                            throw ValidationException::forField('body', 'Invalid JSON body.');
-                        }
-                        $body = $decoded;
-                    }
                     $args[] = $this->requestDataHydrator()->hydrate(
                         $typeName,
-                        $body,
+                        self::jsonObjectBody($request),
                         $params,
                         $request->query->all(),
                     );
@@ -274,6 +264,37 @@ final class HandlerInvoker
      * Resolve the request DTO hydrator (from the container if registered, else construct it).
      * The hydrator is stateless, so a fresh instance is safe.
      */
+    /**
+     * A typed DTO's body: a JSON object, decoded to its fields. No body is no fields. Anything else
+     * is a 400 in the error envelope before any field is checked: malformed JSON was a 422 under
+     * `errors.body`, and a JSON array or bare value was accepted and read as if it were the fields.
+     *
+     * @return array<string, mixed>
+     * @throws BadRequestException
+     */
+    private static function jsonObjectBody(Request $request): array
+    {
+        $raw = (string) $request->getContent();
+        if ($raw === '') {
+            return [];
+        }
+
+        try {
+            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            throw new BadRequestException('Malformed JSON body.');
+        }
+        // `{}` and `[]` both decode to an empty array, so only the text tells an object from a
+        // list. An empty `[]` is still taken as no fields: it is what PHP's json_encode([]) sends
+        // for an empty object, and refusing it would break such clients on all-optional DTOs.
+        if (!is_array($decoded) || ($decoded !== [] && !str_starts_with(ltrim($raw), '{'))) {
+            throw new BadRequestException('The request body must be a JSON object.');
+        }
+
+        /** @var array<string, mixed> $decoded */
+        return $decoded;
+    }
+
     private function requestDataHydrator(): RequestDataHydrator
     {
         if ($this->container->has(RequestDataHydrator::class)) {

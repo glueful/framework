@@ -6,6 +6,8 @@ namespace Glueful\Tests\Unit\Routing;
 
 use PHPUnit\Framework\TestCase;
 use Glueful\Bootstrap\ApplicationContext;
+use Glueful\Http\Exceptions\Handler;
+use Glueful\Http\Exceptions\HttpException;
 use Glueful\Routing\Router;
 use Glueful\Routing\RouteCache;
 use Glueful\Tests\Support\Fixtures\RequestData\ReservedNameInput;
@@ -162,22 +164,60 @@ class RequestDataInjectionTest extends TestCase
         $this->router->dispatch($request);
     }
 
-    public function testMalformedJsonThrowsValidationException(): void
+    /**
+     * A body a typed DTO cannot read is a 400 in the error envelope, before any field is checked.
+     * Malformed JSON was a 422 with `errors.body`; a JSON array (or a bare scalar) was accepted
+     * and read as if it were the fields.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function unreadableBodies(): iterable
+    {
+        yield 'not json' => ['not json', 'Malformed JSON body.'];
+        yield 'truncated object' => ['{"title": "Hello",', 'Malformed JSON body.'];
+        yield 'array' => ['[{"title": "Hello", "body": "World"}]', 'The request body must be a JSON object.'];
+        yield 'array of scalars' => ['[1, 2]', 'The request body must be a JSON object.'];
+        yield 'number' => ['5', 'The request body must be a JSON object.'];
+        yield 'string' => ['"hello"', 'The request body must be a JSON object.'];
+        yield 'null' => ['null', 'The request body must be a JSON object.'];
+    }
+
+    /** @dataProvider unreadableBodies */
+    public function testAnUnreadableBodyIsA400InTheErrorEnvelope(string $raw, string $message): void
+    {
+        $this->router->post('/posts', [PostFixtureController::class, 'store']);
+        $request = Request::create('/posts', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], $raw);
+
+        try {
+            $this->router->dispatch($request);
+            self::fail('expected the body to be refused');
+        } catch (HttpException $e) {
+            $response = (new Handler(debug: false))->render($e);
+        }
+        $payload = json_decode((string) $response->getContent(), true);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertFalse($payload['success']);
+        self::assertSame($message, $payload['message']);
+        self::assertSame(400, $payload['error']['code']);
+        self::assertSame('BAD_REQUEST', $payload['error']['error_code']);
+        self::assertArrayNotHasKey('errors', $payload);
+    }
+
+    public function testAnEmptyObjectNoBodyOrEmptyArrayStillReachesFieldValidation(): void
     {
         $this->router->post('/posts', [PostFixtureController::class, 'store']);
 
-        $request = Request::create(
-            '/posts',
-            'POST',
-            [],
-            [],
-            [],
-            ['CONTENT_TYPE' => 'application/json'],
-            'not json'
-        );
-
-        $this->expectException(ValidationException::class);
-        $this->router->dispatch($request);
+        // `[]` too: PHP's json_encode([]) sends it for an empty object.
+        foreach (['{}', ' { } ', '', '[]'] as $raw) {
+            $request = Request::create('/posts', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], $raw);
+            try {
+                $this->router->dispatch($request);
+                self::fail('expected a ValidationException for ' . var_export($raw, true));
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey('title', $e->errors());
+            }
+        }
     }
 
     public function testResolvesRouteAndQuerySourcesThroughRouter(): void

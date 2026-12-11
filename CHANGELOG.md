@@ -12,6 +12,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 - **Every response carries `X-Request-Id`.** It is the request's own id, the same value an error body's `request_id` carries and the request log records. The application sets it on every response, replacing any a handler set; a client-sent `X-Request-Id` is not echoed.
 
+### Changed
+
+- **A typed request DTO's body must be a JSON object, and an unreadable one is a `400`.** Malformed JSON was a `422` with `errors.body: ["Invalid JSON body."]`; it is now a `400` with `Malformed JSON body.` in the standard error envelope. A JSON array or a bare value (`5`, `"x"`, `null`) was accepted and read as if it were the fields; it is now a `400` with `The request body must be a JSON object.`. An empty body, `{}` and an empty `[]` (what `json_encode([])` sends) still mean no fields. Handlers that read the raw body themselves are unaffected.
+- **One wording per problem in request-DTO errors.** A missing field without a `required` rule reported `The {name} field is required.` (in a nested DTO, the local name); with one, `This field is required.`. Every missing field now reports `This field is required.`, keyed by its path. A path or query value that does not convert, and a list element of the wrong type, reported `The page field must be an integer.`, `... must be a number.`, `... must be true or false.` or `The ids.1 field must be of type int.`; they now report `Expected type integer.`, `Expected type number.`, `Expected type boolean.` (or `string`), as body values do.
+
 ### Fixed
 
 - **`?fields=` selects inside `data` instead of emptying the response.** `FieldSelectionMiddleware` projected the whole decoded response, so on a standard `{success, message, data}` envelope `?fields=id,name` found neither field at the top level and returned `[]`. A Glueful envelope is now projected inside `data` only: the object itself, or each item of a list. `success`, `message`, and the pagination keys from `Response::paginated()` and `PaginatedResponse` are kept, and a scalar or `null` `data` is left alone. A JSON payload that is not an envelope is projected whole, as before.

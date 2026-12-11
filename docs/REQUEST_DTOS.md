@@ -178,7 +178,7 @@ Each element of `schema` is hydrated as a `FieldDef`. A bad element produces a n
 POST { "schema": [ { "type": "string" } ] }   // missing required "name"
 
 HTTP 422
-{ "errors": { "schema.0.name": ["The schema.0.name field is required."] } }
+{ "errors": { "schema.0.name": ["This field is required."] } }
 ```
 
 A non-array `schema`, or a non-object element where a DTO is expected, is also a `422` (not a 500). Nested DTOs may themselves contain `#[ArrayOf]` fields; recursion is **depth-capped at 5** — exceeding it is a 422 on the offending field.
@@ -275,7 +275,7 @@ In reflect mode, a handler whose parameter list includes a `RequestData` paramet
   "success": false,
   "message": "Validation failed",
   "errors": {
-    "title": ["The title field is required."]
+    "title": ["This field is required."]
   }
 }
 ```
