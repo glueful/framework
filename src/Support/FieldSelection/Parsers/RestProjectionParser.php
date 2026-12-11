@@ -24,26 +24,6 @@ final class RestProjectionParser
         }
 
         $root = [];
-        $addPath = function (string $path) use (&$root): void {
-            $parts = array_values(array_filter(explode('.', trim($path)), fn($p) => $p !== ''));
-            if ($parts === []) {
-                return;
-            }
-
-            $cursor =& $root;
-            foreach ($parts as $i => $part) {
-                if (!isset($cursor[$part])) {
-                    $cursor[$part] = new FieldNode($part);
-                }
-                // dive by reference into children
-                $children = $cursor[$part]->children();
-                $cursor[$part] = new FieldNode($part, $children);
-                $ref =& $cursor[$part]; // keep typed ref
-
-                // swap the array reference to the children map
-                $cursor =& $this->childrenRef($ref);
-            }
-        };
 
         foreach ([$fieldsCsv, $expandCsv] as $csv) {
             if ($csv === null) {
@@ -149,27 +129,61 @@ final class RestProjectionParser
             return;
         }
 
-        $cursor =& $root;
-        foreach ($parts as $i => $part) {
-            $isLast = $i === count($parts) - 1;
+        $leaf = new FieldNode(
+            $parts[count($parts) - 1],
+            [],
+            $alias,
+            $transformation,
+            $isComputed,
+            $condition
+        );
+        $root = $this->insertPath($root, $parts, $leaf);
+    }
 
-            if (!isset($cursor[$part])) {
-                // For the last part, use the advanced options
-                if ($isLast) {
-                    $cursor[$part] = new FieldNode($part, [], $alias, $transformation, $isComputed, $condition);
-                } else {
-                    $cursor[$part] = new FieldNode($part);
-                }
-            }
+    /**
+     * Insert a dotted path into a node map, returning the new map.
+     *
+     * FieldNode is immutable, so each level on the path is rebuilt with its new children.
+     * Selections combine as a union in which a field selected whole stays whole:
+     * `author,author.name` and `author.name,author` both keep `author` whole.
+     *
+     * @param array<string, FieldNode> $nodes
+     * @param list<string> $parts
+     * @return array<string, FieldNode>
+     */
+    private function insertPath(array $nodes, array $parts, FieldNode $leaf): array
+    {
+        $part = $parts[0];
+        $rest = array_slice($parts, 1);
+        $existing = $nodes[$part] ?? null;
 
-            // For intermediate nodes, dive into children
-            if (!$isLast) {
-                $children = $cursor[$part]->children();
-                $cursor[$part] = new FieldNode($part, $children);
-                $ref =& $cursor[$part];
-                $cursor =& $this->childrenRef($ref);
+        if ($rest === []) {
+            // Selecting the field whole: replaces a narrowed selection, keeps an earlier whole one.
+            if ($existing === null || $existing->children() !== []) {
+                $nodes[$part] = $leaf;
             }
+            return $nodes;
         }
+
+        if ($existing !== null && $existing->children() === []) {
+            // Already selected whole; a narrower path adds nothing.
+            return $nodes;
+        }
+
+        if ($existing === null) {
+            $nodes[$part] = new FieldNode($part, $this->insertPath([], $rest, $leaf));
+            return $nodes;
+        }
+
+        $nodes[$part] = new FieldNode(
+            $part,
+            $this->insertPath($existing->children(), $rest, $leaf),
+            $existing->alias,
+            $existing->transformation,
+            $existing->isComputed,
+            $existing->condition
+        );
+        return $nodes;
     }
 
     /**
@@ -209,19 +223,5 @@ final class RestProjectionParser
         }
 
         return $fields;
-    }
-
-    /**
-     * Trick to mutate nested children (immutability at boundary, mutable during build).
-     * @return array<string, FieldNode>
-     */
-    private function &childrenRef(FieldNode $node): array
-    {
-        // we want to get a reference to the children array and assign back later
-        $children = $node->children();
-        $ref =& $children;
-        // Save back on shutdown (PHP passes objects by handle, but FieldNode is immutable)
-        // We just keep returning $ref; caller overwrites the node with a new one as needed.
-        return $ref;
     }
 }

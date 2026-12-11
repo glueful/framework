@@ -103,15 +103,30 @@ final class FieldSelectionMiddleware implements RouteMiddleware
             // Build comprehensive context for expanders
             $context = $this->buildContext($request, $payload);
 
+            // A Glueful envelope ({success, message, data, ...pagination}) is projected inside
+            // `data` only, so the envelope and pagination keys survive. Any other JSON payload is
+            // projected as a whole, as before.
+            $isEnvelope = self::isEnvelope($payload);
+            $target = $isEnvelope ? $payload['data'] : $payload;
+
+            if ($isEnvelope && !\is_array($target)) {
+                // Nothing to select from a scalar or null `data`.
+                return $response;
+            }
+
             if ($allowed !== null && (bool)($opts['useAdvancedPatterns'] ?? false)) {
                 // Advanced patterns (wildcards, "-exclusions", "field:if(cond)") are not literal
                 // field names: filter the tree with the matcher, then project without a literal list.
-                $selector = $this->applyAdvancedPatterns($selector, $allowed, $context, $payload);
+                $selector = $this->applyAdvancedPatterns($selector, $allowed, $context, $target);
                 $allowed = null;
                 $key = null;
             }
 
-            $projected = $this->projector->project($payload, $selector, $allowed, $key, $context);
+            $projected = $this->projector->project($target, $selector, $allowed, $key, $context);
+            if ($isEnvelope) {
+                $payload['data'] = $projected;
+                $projected = $payload;
+            }
             $response->setContent((string)json_encode($projected));
 
             // Optional debug header (guarded)
@@ -175,6 +190,17 @@ final class FieldSelectionMiddleware implements RouteMiddleware
             maxFields: $selector->maxFields,
             maxItems: $selector->maxItems,
         );
+    }
+
+    /**
+     * Whether a decoded payload is the standard Glueful response envelope.
+     */
+    private static function isEnvelope(mixed $payload): bool
+    {
+        return \is_array($payload)
+            && !array_is_list($payload)
+            && \is_bool($payload['success'] ?? null)
+            && \array_key_exists('data', $payload);
     }
 
     private function parseCombined(?string $fields, ?string $expand): FieldTree

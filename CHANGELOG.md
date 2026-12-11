@@ -8,6 +8,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+
+- **`?fields=` selects inside `data` instead of emptying the response.** `FieldSelectionMiddleware` projected the whole decoded response, so on a standard `{success, message, data}` envelope `?fields=id,name` found neither field at the top level and returned `[]`. A Glueful envelope is now projected inside `data` only: the object itself, or each item of a list. `success`, `message`, and the pagination keys from `Response::paginated()` and `PaginatedResponse` are kept, and a scalar or `null` `data` is left alone. A JSON payload that is not an envelope is projected whole, as before.
+- **Dotted paths in `?fields=` narrow nested objects.** `RestProjectionParser` lost each path's children while building the tree, so `fields=author.name` returned `author` whole and only the parenthesised `author(name)` narrowed. `author.name` and `author.name,author.id` now behave exactly like `author(name)` and `author(name,id)`. A field selected whole stays whole when a narrower path also names it, in either order (`author,author.name`). This also applies to dotted paths in `expand`.
+
 ## [1.108.1] - 2026-12-10 — Azha
 
 PostgreSQL soft-delete detection resolves tables like the query does, and aggregates quote their identifiers.
