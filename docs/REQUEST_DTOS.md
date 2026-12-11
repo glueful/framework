@@ -273,12 +273,14 @@ In reflect mode, a handler whose parameter list includes a `RequestData` paramet
 ```json
 {
   "success": false,
-  "message": "Validation failed",
+  "message": "The given data was invalid.",
   "errors": {
     "title": ["This field is required."]
   }
 }
 ```
+
+That is the body every request-DTO and `#[Rule]` failure sends. `Response::validation()` and `BaseController::validationError()` default to `Validation failed` instead; they are kept as they are for existing callers.
 
 To override the auto-derived 422 (for example to add a custom description or a different body schema), add `#[ApiResponse(422, description: 'Custom validation error')]` to the handler — the explicit attribute wins.
 

@@ -1478,7 +1478,7 @@ class DocGenerator
                     ],
                     'message' => [
                         'type' => 'string',
-                        'example' => 'Validation failed'
+                        'example' => 'The given data was invalid.'
                     ],
                     'errors' => [
                         'type' => 'object',

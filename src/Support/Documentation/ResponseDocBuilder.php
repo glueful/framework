@@ -491,7 +491,7 @@ final class ResponseDocBuilder
                 'type' => 'object',
                 'properties' => [
                     'success' => ['type' => 'boolean', 'example' => false],
-                    'message' => ['type' => 'string'],
+                    'message' => ['type' => 'string', 'example' => 'The given data was invalid.'],
                     'errors' => [
                         'type' => 'object',
                         'additionalProperties' => ['type' => 'array', 'items' => ['type' => 'string']],

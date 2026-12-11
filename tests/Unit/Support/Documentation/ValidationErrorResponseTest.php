@@ -86,6 +86,8 @@ final class ValidationErrorResponseTest extends TestCase
         self::assertSame('object', $schema['type']);
         self::assertFalse($schema['properties']['success']['example']);
         self::assertSame('string', $schema['properties']['message']['type']);
+        // The message a request-DTO 422 actually sends (ValidationException's default).
+        self::assertSame('The given data was invalid.', $schema['properties']['message']['example']);
         self::assertSame(
             ['type' => 'array', 'items' => ['type' => 'string']],
             $schema['properties']['errors']['additionalProperties']

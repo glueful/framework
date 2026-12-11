@@ -97,6 +97,18 @@ final class DocGeneratorSecurityTest extends TestCase
         self::assertSame('date-time', $errorProps['timestamp']['format']);
     }
 
+    public function testTheValidationErrorExampleIsTheMessageA422Sends(): void
+    {
+        $spec = json_decode((new DocGenerator(openApiVersion: '3.1.0'))->getSwaggerJson(), true);
+        self::assertIsArray($spec);
+
+        // ValidationException's default message, which request-DTO and #[Rule] 422s send.
+        self::assertSame(
+            'The given data was invalid.',
+            $spec['components']['schemas']['ValidationErrorResponse']['properties']['message']['example']
+        );
+    }
+
     public function testCrudEndpointsReferenceErrorResponseSchema(): void
     {
         $generator = new DocGenerator(openApiVersion: '3.1.0');

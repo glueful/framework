@@ -6,7 +6,10 @@ namespace Glueful\Routing\Internal;
 
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Controllers\BaseController;
+use Glueful\Http\Contracts\ResponseData;
 use Glueful\Http\Exceptions\Client\BadRequestException;
+use Glueful\Http\Responses\CollectionResponse;
+use Glueful\Http\Responses\PaginatedResponse;
 use Glueful\Routing\Attributes\ResponseStatus;
 use Glueful\Support\FieldSelection\FieldSelector;
 use Glueful\Support\FieldSelection\Projector;
@@ -41,33 +44,81 @@ final class HandlerInvoker
             $reflection = $this->getReflection($handler);
             $args = $this->resolveMethodParameters($reflection, $request, $params);
 
-            // Array controller [Class, 'method']
-            if (is_array($handler)) {
-                [$class, $method] = $handler;
-                $instance = $this->controllerFor($class, $request);
-                return $reflection->invokeArgs($instance, $args);
+            $result = $this->call($handler, $reflection, $args, $request);
+            if ($result === null) {
+                self::refuseNullTypedResponse($reflection);
             }
 
-            // Closure (fixed invocation)
-            if ($handler instanceof \Closure) {
-                return $reflection->invokeArgs($args);
-            }
-
-            // String callable "Class::method"
-            if (is_string($handler) && str_contains($handler, '::')) {
-                [$class, $method] = explode('::', $handler, 2);
-                $instance = $this->controllerFor($class, $request);
-                return $reflection->invokeArgs($instance, $args);
-            }
-
-            // Invokable class
-            if (is_string($handler) && class_exists($handler)) {
-                $instance = $this->controllerFor($handler, $request);
-                return $reflection->invokeArgs($instance, $args);
-            }
-
-            throw new \RuntimeException('Invalid handler type: ' . gettype($handler));
+            return $result;
         };
+    }
+
+    /**
+     * A handler that declares a typed response has promised one: a `null` from it (an unset
+     * `?PostData`) is a server fault, a 500, not an empty 200. Handlers that declare no typed
+     * response (untyped, `mixed`, `void`, `?array`, ...) keep returning an empty 200 for null.
+     *
+     * @throws \LogicException
+     */
+    private static function refuseNullTypedResponse(\ReflectionFunction|\ReflectionMethod $reflection): void
+    {
+        $type = $reflection->getReturnType();
+        $types = $type instanceof \ReflectionUnionType ? $type->getTypes() : [$type];
+        foreach ($types as $t) {
+            if (!$t instanceof \ReflectionNamedType || $t->isBuiltin()) {
+                continue;
+            }
+            $name = $t->getName();
+            if (
+                is_a($name, ResponseData::class, true)
+                || is_a($name, CollectionResponse::class, true)
+                || is_a($name, PaginatedResponse::class, true)
+            ) {
+                $where = $reflection instanceof \ReflectionMethod
+                    ? $reflection->getDeclaringClass()->getName() . '::' . $reflection->getName()
+                    : 'Closure at ' . $reflection->getFileName() . ':' . $reflection->getStartLine();
+                throw new \LogicException(
+                    "{$where} declares a {$name} response but returned null."
+                );
+            }
+        }
+    }
+
+    /**
+     * @param array<mixed> $args
+     */
+    private function call(
+        mixed $handler,
+        \ReflectionFunction|\ReflectionMethod $reflection,
+        array $args,
+        Request $request
+    ): mixed {
+        // Array controller [Class, 'method']
+        if (is_array($handler)) {
+            [$class, $method] = $handler;
+            $instance = $this->controllerFor($class, $request);
+            return $reflection->invokeArgs($instance, $args);
+        }
+
+        // Closure (fixed invocation)
+        if ($handler instanceof \Closure) {
+            return $reflection->invokeArgs($args);
+        }
+
+        // String callable "Class::method"
+        if (is_string($handler) && str_contains($handler, '::')) {
+            [$class, $method] = explode('::', $handler, 2);
+            $instance = $this->controllerFor($class, $request);
+            return $reflection->invokeArgs($instance, $args);
+        }
+
+        // Invokable class
+        if (is_string($handler) && class_exists($handler)) {
+            $instance = $this->controllerFor($handler, $request);
+            return $reflection->invokeArgs($instance, $args);
+        }
+
+        throw new \RuntimeException('Invalid handler type: ' . gettype($handler));
     }
 
     /**
