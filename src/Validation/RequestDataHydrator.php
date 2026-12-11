@@ -149,7 +149,8 @@ final class RequestDataHydrator
                     if ($result['ok']) {
                         $coerced[$i] = $result['value'];
                     } else {
-                        $errors["{$name}.{$i}"][] = "The {$name}.{$i} field must be of type {$of->type}.";
+                        $errors["{$name}.{$i}"][] = $result['error']
+                            ?? "The {$name}.{$i} field must be of type {$of->type}.";
                     }
                 }
                 $validated[$name] = $coerced;
@@ -202,13 +203,21 @@ final class RequestDataHydrator
 
         // 3c. Declared type — a value PHP cannot convert to the parameter's type (after the
         //     conversions coerce() makes) would TypeError at construction, a 500 for a client's
-        //     typo such as {"count": "abc"}; make it a 422 for that field instead.
+        //     typo such as {"count": "abc"}; so would a null the parameter cannot hold. An integer
+        //     outside PHP's range would be quietly capped at PHP_INT_MAX/MIN. Each is a 422 for
+        //     that field instead.
         foreach ($ctor->getParameters() as $param) {
             $name = $param->getName();
             if (!array_key_exists($name, $validated) || isset($errors[$name])) {
                 continue;
             }
-            $typeError = $this->typeError($this->coerce($validated[$name], $param), $param);
+            $value = $validated[$name];
+            $typeError = match (true) {
+                // An explicit null for a parameter that cannot hold one (its default does not apply).
+                $value === null && !$param->allowsNull() => 'This field must not be null.',
+                self::isIntParam($param) && self::outOfIntRange($value) => 'Value is out of range.',
+                default => $this->typeError($this->coerce($value, $param), $param),
+            };
             if ($typeError !== null) {
                 $errors[$name][] = $typeError;
             }
@@ -261,6 +270,48 @@ final class RequestDataHydrator
         };
     }
 
+    private static function isIntParam(\ReflectionParameter $param): bool
+    {
+        $type = $param->getType();
+        return $type instanceof \ReflectionNamedType && $type->getName() === 'int';
+    }
+
+    /**
+     * Whether a numeric value lies outside PHP's int range, where a cast would quietly saturate.
+     * A non-numeric value is left to the type check.
+     */
+    private static function outOfIntRange(mixed $value): bool
+    {
+        if (is_string($value) && preg_match('/^\s*([+-]?)(\d+)\s*$/', $value, $m) === 1) {
+            return self::intFromDigits(($m[1] === '-' ? '-' : '') . $m[2]) === null;
+        }
+        if (is_string($value) && is_numeric($value)) {
+            $value = (float) $value; // a fraction or exponent form, e.g. "1e20"
+        }
+        if (is_float($value)) {
+            // 2^63 is the first float above PHP_INT_MAX; -2^63 is PHP_INT_MIN exactly.
+            return !is_finite($value) || $value >= 2.0 ** 63 || $value < -(2.0 ** 63);
+        }
+
+        return false;
+    }
+
+    /**
+     * The int an optionally signed run of digits denotes, or null when it is outside PHP's range
+     * (where (int) saturates instead of failing).
+     */
+    private static function intFromDigits(string $digits): ?int
+    {
+        $negative = str_starts_with($digits, '-');
+        $magnitude = ltrim($negative ? substr($digits, 1) : $digits, '0');
+        if ($magnitude === '') {
+            return 0;
+        }
+        $int = (int) $digits;
+
+        return (string) $int === ($negative ? '-' : '') . $magnitude ? $int : null;
+    }
+
     /**
      * Why a value (already through coerce()) cannot be passed to the parameter, or null when it can.
      * Only builtin scalar and array types are checked: their failures are client input, while a
@@ -299,9 +350,13 @@ final class RequestDataHydrator
         $name = $param->getName();
         switch ($type->getName()) {
             case 'int':
-                return preg_match('/^-?\d+$/', $value) === 1
-                    ? ['value' => (int) $value, 'error' => null]
-                    : ['value' => null, 'error' => "The {$name} field must be an integer."];
+                if (preg_match('/^-?\d+$/', $value) !== 1) {
+                    return ['value' => null, 'error' => "The {$name} field must be an integer."];
+                }
+                $int = self::intFromDigits($value);
+                return $int !== null
+                    ? ['value' => $int, 'error' => null]
+                    : ['value' => null, 'error' => 'Value is out of range.'];
             case 'float':
                 return is_numeric($value)
                     ? ['value' => (float) $value, 'error' => null]
@@ -316,9 +371,16 @@ final class RequestDataHydrator
         }
     }
 
-    /** @return array{ok: bool, value: mixed} */
+    /** @return array{ok: bool, value: mixed, error?: string} */
     private function coerceScalar(mixed $value, string $type): array
     {
+        if ($type === 'int' && is_string($value) && preg_match('/^-?\d+$/', $value) === 1) {
+            $int = self::intFromDigits($value);
+            return $int !== null
+                ? ['ok' => true, 'value' => $int]
+                : ['ok' => false, 'value' => null, 'error' => 'Value is out of range.'];
+        }
+
         return match ($type) {
             'int'    => is_int($value) || (is_string($value) && preg_match('/^-?\d+$/', $value) === 1)
                             ? ['ok' => true, 'value' => (int) $value] : ['ok' => false, 'value' => null],

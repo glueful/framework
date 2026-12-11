@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **Every response carries `X-Request-Id`.** It is the request's own id, the same value an error body's `request_id` carries and the request log records. The application sets it on every response, replacing any a handler set; a client-sent `X-Request-Id` is not echoed.
+
 ### Fixed
 
 - **`?fields=` selects inside `data` instead of emptying the response.** `FieldSelectionMiddleware` projected the whole decoded response, so on a standard `{success, message, data}` envelope `?fields=id,name` found neither field at the top level and returned `[]`. A Glueful envelope is now projected inside `data` only: the object itself, or each item of a list. `success`, `message`, and the pagination keys from `Response::paginated()` and `PaginatedResponse` are kept, and a scalar or `null` `data` is left alone. A JSON payload that is not an envelope is projected whole, as before.
@@ -16,6 +20,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **An unbalanced `?fields=` selection is a `400`.** `author(name` was read as `author(name)`, and `name)` as a field named `name)`. Both parsers now reject a selection whose parentheses do not pair up, with the reason `INVALID_SYNTAX`, the message `Invalid field selection at position n.`, and `position`: the zero-based byte offset of the stray `)`, or the end of the selection when a `(` is never closed.
 - **`?fields=id,author(name)` no longer selects a field named `,`.** The parenthesised parser left the comma after a plain field in place and read it as a field, so in strict mode with a whitelist that selection was refused as an unknown field.
 - **A request-DTO body value that cannot be converted to the field's type is a `422`.** `{"count": "abc"}` for an `int` field reached the constructor and failed there with a `TypeError`, a `500`. The hydrator now checks each scalar and array field before constructing, and reports `Expected type integer.` (or `number`, `string`, `array`) for that field, alongside any other field errors. The conversions it already made are unchanged: `"5"` is still `5`, `5` is still `"5"` for a string field, and `5.7` is still `5`.
+- **A `null` for a request-DTO field that cannot hold one is a `422`.** `{"title": null}` for a `string` field reached the constructor and failed there with a `TypeError`, a `500`, even when the field had a default. The hydrator now reports `This field must not be null.` for that field, keyed by its path in nested DTOs. Nullable, `mixed` and untyped fields still accept `null`.
+- **An integer outside PHP's range is a `422`, not capped.** `?page=99999999999999999999` bound as `9223372036854775807`, and the same in a body, as a JSON number or a numeric string. Query, route, body and `#[ArrayOf('int')]` values beyond `PHP_INT_MAX` or `PHP_INT_MIN` now report `Value is out of range.` for that field. Values at the edges of the range still bind.
+- **`Response::error()` carries `error_code`, so the router's 404 and 405 do too.** Its `error` block had only `code`, `timestamp` and `request_id`, while an exception's had an `error_code` as well. Both now take the code from one table (`Glueful\Http\ErrorEnvelope::codeFor()`), so a 404 from the router reads `NOT_FOUND` like any other. The 405 keeps its `Allow` header and `details.allowed_methods`.
+- **413 and 415 have their own codes and messages.** They fell through to `error_code` `"413"` and the message `An error occurred`. They are now `PAYLOAD_TOO_LARGE` and `UNSUPPORTED_MEDIA_TYPE`, with `Payload Too Large` and `Unsupported Media Type` when the error has no message of its own.
+- **Error timestamps are UTC.** `error.timestamp` followed the server's timezone (`-05:00` on a server set to New York). Error bodies from `Response::error()`, the exception handler and `SecureErrorResponse` now use UTC with a `+00:00` offset.
+- **The request log records the request's own id.** `Application::handle()` read the id before the per-request reset, so the log line carried the previous request's id (or one the reset discarded), not the one in the response.
 
 ## [1.108.1] - 2026-12-10 — Azha
 

@@ -199,7 +199,8 @@ class Response extends JsonResponse
             'message' => $message,
             'error' => [
                 'code' => $status,
-                'timestamp' => date('c'),
+                'error_code' => ErrorEnvelope::codeFor($status),
+                'timestamp' => ErrorEnvelope::timestamp(),
                 'request_id' => $reqId
             ]
         ];

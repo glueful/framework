@@ -48,9 +48,11 @@ class Application
     public function handle(Request $request): HttpResponse
     {
         $startTime = microtime(true);
-        $requestId = $this->getRequestId();
         $this->bindRequest($request);
         $this->beginRequestLifecycle();
+        // Read after the lifecycle's reset: read before it, this was the previous request's id
+        // (or one the reset discarded), so the log line disagreed with the response.
+        $requestId = $this->getRequestId();
         $this->dispatchHttpEvent(RequestEvent::class, static fn() => new RequestEvent($request));
 
         try {
@@ -76,6 +78,11 @@ class Application
 
         // And the baseline safe on every response (nosniff, a referrer policy), where not set.
         (new BaselineSecurityHeaders())->applyToResponse($response);
+
+        // Every response names its request: the same id an error body's `request_id` carries and
+        // the log line below records. The framework owns it, so it replaces any a handler set; a
+        // client-sent X-Request-Id is not echoed.
+        $response->headers->set('X-Request-Id', $requestId);
 
         $this->dispatchHttpEvent(ResponseEvent::class, static fn() => new ResponseEvent($request, $response));
 

@@ -75,7 +75,7 @@ class SecureErrorResponse
             'code' => self::STATUS_CODES[$errorType] ?? 500,
             'error' => [
                 'type' => strtoupper($errorType) . '_ERROR',
-                'timestamp' => date('c'),
+                'timestamp' => ErrorEnvelope::timestamp(),
                 'request_id' => $_SERVER['HTTP_X_REQUEST_ID'] ?? uniqid('req_', true)
             ]
         ];
@@ -117,7 +117,7 @@ class SecureErrorResponse
             'code' => 400,
             'error' => [
                 'type' => 'VALIDATION_ERROR',
-                'timestamp' => date('c'),
+                'timestamp' => ErrorEnvelope::timestamp(),
                 'request_id' => $_SERVER['HTTP_X_REQUEST_ID'] ?? uniqid('req_', true),
                 'validation_errors' => $errors
             ]
@@ -192,7 +192,7 @@ class SecureErrorResponse
             'code' => $statusCode,
             'error' => [
                 'type' => strtoupper($errorType) . '_ERROR',
-                'timestamp' => date('c'),
+                'timestamp' => ErrorEnvelope::timestamp(),
                 'request_id' => $_SERVER['HTTP_X_REQUEST_ID'] ?? uniqid('req_', true),
                 'context' => self::isDebugMode() ? $context : null
             ]
