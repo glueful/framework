@@ -58,9 +58,12 @@ final class InvalidFieldSelectionException extends RuntimeException implements R
      */
     public static function unknownFields(array $unknown, array $allowed): self
     {
-        return new self('Unknown fields in strict mode.', [
+        $unknown = array_values(array_map('strval', $unknown));
+        sort($unknown);
+
+        return new self('Unknown fields: ' . implode(', ', $unknown) . '.', [
             'reason' => 'INVALID_FIELDS',
-            'unknown' => array_values($unknown),
+            'unknown' => $unknown,
             'allowed' => array_values($allowed),
         ]);
     }

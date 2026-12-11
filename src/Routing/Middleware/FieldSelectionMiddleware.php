@@ -8,7 +8,7 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Routing\RouteMiddleware;
 use Glueful\Support\FieldSelection\Parsers\GraphQLProjectionParser;
 use Glueful\Support\FieldSelection\Parsers\RestProjectionParser;
-use Glueful\Support\FieldSelection\{FieldSelector, FieldTree, Projector, FieldNode};
+use Glueful\Support\FieldSelection\{FieldSelector, FieldTree, Projector, FieldNode, ResponseFieldContract};
 use Glueful\Support\FieldSelection\Exceptions\InvalidFieldSelectionException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -86,6 +86,16 @@ final class FieldSelectionMiddleware implements RouteMiddleware
                 $literal && \is_array($opts['allowed'] ?? null) ? $opts['allowed'] : null,
                 $literal && \is_string($opts['whitelistKey'] ?? null) ? $opts['whitelistKey'] : null
             );
+
+            // In strict mode, a handler declaring a ResponseData return type is a field contract:
+            // a path the DTO does not have is refused here, at any depth, before the handler.
+            if ($selector->strict && $route instanceof \Glueful\Routing\Route) {
+                $contract = ResponseFieldContract::forHandler($route->getHandler());
+                $unknown = $contract?->unknownPaths($tree) ?? [];
+                if ($contract !== null && $unknown !== []) {
+                    throw InvalidFieldSelectionException::unknownFields($unknown, $contract->fieldNames());
+                }
+            }
 
             // Stash for controllers/expanders DI
             $request->attributes->set(FieldSelector::class, $selector);
