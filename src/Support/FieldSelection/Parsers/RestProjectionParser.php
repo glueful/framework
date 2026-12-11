@@ -29,6 +29,7 @@ final class RestProjectionParser
             if ($csv === null) {
                 continue;
             }
+            SelectionSyntax::assertBalanced($csv);
             foreach ($this->splitFields($csv) as $token) {
                 $t = trim($token);
                 if ($t === '') {

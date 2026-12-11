@@ -200,6 +200,20 @@ final class RequestDataHydrator
             }
         }
 
+        // 3c. Declared type — a value PHP cannot convert to the parameter's type (after the
+        //     conversions coerce() makes) would TypeError at construction, a 500 for a client's
+        //     typo such as {"count": "abc"}; make it a 422 for that field instead.
+        foreach ($ctor->getParameters() as $param) {
+            $name = $param->getName();
+            if (!array_key_exists($name, $validated) || isset($errors[$name])) {
+                continue;
+            }
+            $typeError = $this->typeError($this->coerce($validated[$name], $param), $param);
+            if ($typeError !== null) {
+                $errors[$name][] = $typeError;
+            }
+        }
+
         // 4. Errors before construction → 422, never construct.
         if ($errors !== []) {
             return [null, array_map('array_values', $errors)];
@@ -244,6 +258,29 @@ final class RequestDataHydrator
             'bool'   => is_bool($value) ? $value : filter_var($value, FILTER_VALIDATE_BOOL),
             'string' => is_scalar($value) ? (string) $value : $value,
             default  => $value,
+        };
+    }
+
+    /**
+     * Why a value (already through coerce()) cannot be passed to the parameter, or null when it can.
+     * Only builtin scalar and array types are checked: their failures are client input, while a
+     * class-typed or union parameter is left to construction as before. Null is not judged here.
+     */
+    private function typeError(mixed $value, \ReflectionParameter $param): ?string
+    {
+        $type = $param->getType();
+        if ($value === null || !$type instanceof \ReflectionNamedType || !$type->isBuiltin()) {
+            return null;
+        }
+
+        // coerce() has turned numeric values into int/float and scalars into strings; what is
+        // left is accepted only as PHP's own argument conversion would (a bool for a number).
+        return match ($type->getName()) {
+            'int' => is_int($value) || is_bool($value) ? null : 'Expected type integer.',
+            'float' => is_float($value) || is_int($value) || is_bool($value) ? null : 'Expected type number.',
+            'string' => is_string($value) ? null : 'Expected type string.',
+            'array' => is_array($value) ? null : 'Expected type array.',
+            default => null,
         };
     }
 

@@ -75,6 +75,17 @@ final class FieldSelectionMiddleware implements RouteMiddleware
                 maxItems: (int)($opts['maxItems'] ?? 1000),
             );
 
+            // Refuse a selection over the limits (or, strict with a literal whitelist, naming an
+            // unknown field) BEFORE the handler: checked on its response, a POST committed and
+            // then answered 400. Advanced whitelist patterns can depend on the data, so they are
+            // still applied after; the limits are checked here for them too.
+            $literal = !(bool)($opts['useAdvancedPatterns'] ?? false);
+            $this->projector->validate(
+                $selector,
+                $literal && \is_array($opts['allowed'] ?? null) ? $opts['allowed'] : null,
+                $literal && \is_string($opts['whitelistKey'] ?? null) ? $opts['whitelistKey'] : null
+            );
+
             // Stash for controllers/expanders DI
             $request->attributes->set(FieldSelector::class, $selector);
 

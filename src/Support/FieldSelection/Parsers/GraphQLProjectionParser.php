@@ -13,6 +13,8 @@ final class GraphQLProjectionParser
      *   user(id,name,posts(id,title,comments(id,text)))
      *   or: (id,name,posts(title))
      * We accept either shape in ?fields=...
+     *
+     * @throws \Glueful\Support\FieldSelection\Exceptions\InvalidFieldSelectionException unbalanced parentheses
      */
     public function parse(?string $graph): FieldTree
     {
@@ -20,6 +22,7 @@ final class GraphQLProjectionParser
             return FieldTree::empty();
         }
 
+        SelectionSyntax::assertBalanced($graph);
         $tokens = $this->tokenize($graph);
         $i = 0;
 
@@ -41,6 +44,9 @@ final class GraphQLProjectionParser
             if ($i >= \count($tokens) || $tokens[$i] !== '(') {
                 // bare token, treat as scalar root
                 $roots[$name] = new FieldNode($name);
+                if ($i < \count($tokens) && $tokens[$i] === ',') {
+                    $i++; // the comma after it, or it is read as a field named ","
+                }
                 continue;
             }
             $i++; // consume '('

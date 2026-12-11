@@ -16,6 +16,19 @@ final class InvalidFieldSelectionException extends RuntimeException
         parent::__construct($message);
     }
 
+    /**
+     * The selection cannot be read, for example its parentheses do not pair up (`author(name`,
+     * `name)`). $position is the zero-based byte offset in the selection where reading failed:
+     * a `)` with no `(` before it, or the end of the selection when a `(` is never closed.
+     */
+    public static function invalidSyntax(int $position): self
+    {
+        return new self("Invalid field selection at position {$position}.", [
+            'reason' => 'INVALID_SYNTAX',
+            'position' => $position,
+        ]);
+    }
+
     public static function depthExceeded(int $max): self
     {
         return new self("Maximum field selection depth exceeded (max={$max}).", [
