@@ -6,12 +6,15 @@ namespace Glueful\Routing\Internal;
 
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Controllers\BaseController;
+use Glueful\Http\Contracts\ResponseData;
+use Glueful\Http\Exceptions\Client\BadRequestException;
+use Glueful\Http\Responses\CollectionResponse;
+use Glueful\Http\Responses\PaginatedResponse;
 use Glueful\Routing\Attributes\ResponseStatus;
 use Glueful\Support\FieldSelection\FieldSelector;
 use Glueful\Support\FieldSelection\Projector;
 use Glueful\Validation\Contracts\RequestData;
 use Glueful\Validation\RequestDataHydrator;
-use Glueful\Validation\ValidationException;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -41,33 +44,81 @@ final class HandlerInvoker
             $reflection = $this->getReflection($handler);
             $args = $this->resolveMethodParameters($reflection, $request, $params);
 
-            // Array controller [Class, 'method']
-            if (is_array($handler)) {
-                [$class, $method] = $handler;
-                $instance = $this->controllerFor($class, $request);
-                return $reflection->invokeArgs($instance, $args);
+            $result = $this->call($handler, $reflection, $args, $request);
+            if ($result === null) {
+                self::refuseNullTypedResponse($reflection);
             }
 
-            // Closure (fixed invocation)
-            if ($handler instanceof \Closure) {
-                return $reflection->invokeArgs($args);
-            }
-
-            // String callable "Class::method"
-            if (is_string($handler) && str_contains($handler, '::')) {
-                [$class, $method] = explode('::', $handler, 2);
-                $instance = $this->controllerFor($class, $request);
-                return $reflection->invokeArgs($instance, $args);
-            }
-
-            // Invokable class
-            if (is_string($handler) && class_exists($handler)) {
-                $instance = $this->controllerFor($handler, $request);
-                return $reflection->invokeArgs($instance, $args);
-            }
-
-            throw new \RuntimeException('Invalid handler type: ' . gettype($handler));
+            return $result;
         };
+    }
+
+    /**
+     * A handler that declares a typed response has promised one: a `null` from it (an unset
+     * `?PostData`) is a server fault, a 500, not an empty 200. Handlers that declare no typed
+     * response (untyped, `mixed`, `void`, `?array`, ...) keep returning an empty 200 for null.
+     *
+     * @throws \LogicException
+     */
+    private static function refuseNullTypedResponse(\ReflectionFunction|\ReflectionMethod $reflection): void
+    {
+        $type = $reflection->getReturnType();
+        $types = $type instanceof \ReflectionUnionType ? $type->getTypes() : [$type];
+        foreach ($types as $t) {
+            if (!$t instanceof \ReflectionNamedType || $t->isBuiltin()) {
+                continue;
+            }
+            $name = $t->getName();
+            if (
+                is_a($name, ResponseData::class, true)
+                || is_a($name, CollectionResponse::class, true)
+                || is_a($name, PaginatedResponse::class, true)
+            ) {
+                $where = $reflection instanceof \ReflectionMethod
+                    ? $reflection->getDeclaringClass()->getName() . '::' . $reflection->getName()
+                    : 'Closure at ' . $reflection->getFileName() . ':' . $reflection->getStartLine();
+                throw new \LogicException(
+                    "{$where} declares a {$name} response but returned null."
+                );
+            }
+        }
+    }
+
+    /**
+     * @param array<mixed> $args
+     */
+    private function call(
+        mixed $handler,
+        \ReflectionFunction|\ReflectionMethod $reflection,
+        array $args,
+        Request $request
+    ): mixed {
+        // Array controller [Class, 'method']
+        if (is_array($handler)) {
+            [$class, $method] = $handler;
+            $instance = $this->controllerFor($class, $request);
+            return $reflection->invokeArgs($instance, $args);
+        }
+
+        // Closure (fixed invocation)
+        if ($handler instanceof \Closure) {
+            return $reflection->invokeArgs($args);
+        }
+
+        // String callable "Class::method"
+        if (is_string($handler) && str_contains($handler, '::')) {
+            [$class, $method] = explode('::', $handler, 2);
+            $instance = $this->controllerFor($class, $request);
+            return $reflection->invokeArgs($instance, $args);
+        }
+
+        // Invokable class
+        if (is_string($handler) && class_exists($handler)) {
+            $instance = $this->controllerFor($handler, $request);
+            return $reflection->invokeArgs($instance, $args);
+        }
+
+        throw new \RuntimeException('Invalid handler type: ' . gettype($handler));
     }
 
     /**
@@ -191,19 +242,9 @@ final class HandlerInvoker
                 // resolution, so a RequestData class is never treated as a service).
                 // v1: JSON body only, no form fallback.
                 if (is_a($typeName, RequestData::class, true)) {
-                    $raw = (string) $request->getContent();
-                    if ($raw === '') {
-                        $body = [];
-                    } else {
-                        $decoded = json_decode($raw, true);
-                        if (!is_array($decoded)) {
-                            throw ValidationException::forField('body', 'Invalid JSON body.');
-                        }
-                        $body = $decoded;
-                    }
                     $args[] = $this->requestDataHydrator()->hydrate(
                         $typeName,
-                        $body,
+                        self::jsonObjectBody($request),
                         $params,
                         $request->query->all(),
                     );
@@ -274,6 +315,37 @@ final class HandlerInvoker
      * Resolve the request DTO hydrator (from the container if registered, else construct it).
      * The hydrator is stateless, so a fresh instance is safe.
      */
+    /**
+     * A typed DTO's body: a JSON object, decoded to its fields. No body is no fields. Anything else
+     * is a 400 in the error envelope before any field is checked: malformed JSON was a 422 under
+     * `errors.body`, and a JSON array or bare value was accepted and read as if it were the fields.
+     *
+     * @return array<string, mixed>
+     * @throws BadRequestException
+     */
+    private static function jsonObjectBody(Request $request): array
+    {
+        $raw = (string) $request->getContent();
+        if ($raw === '') {
+            return [];
+        }
+
+        try {
+            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            throw new BadRequestException('Malformed JSON body.');
+        }
+        // `{}` and `[]` both decode to an empty array, so only the text tells an object from a
+        // list. An empty `[]` is still taken as no fields: it is what PHP's json_encode([]) sends
+        // for an empty object, and refusing it would break such clients on all-optional DTOs.
+        if (!is_array($decoded) || ($decoded !== [] && !str_starts_with(ltrim($raw), '{'))) {
+            throw new BadRequestException('The request body must be a JSON object.');
+        }
+
+        /** @var array<string, mixed> $decoded */
+        return $decoded;
+    }
+
     private function requestDataHydrator(): RequestDataHydrator
     {
         if ($this->container->has(RequestDataHydrator::class)) {

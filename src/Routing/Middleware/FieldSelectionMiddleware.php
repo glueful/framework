@@ -8,8 +8,9 @@ use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Routing\RouteMiddleware;
 use Glueful\Support\FieldSelection\Parsers\GraphQLProjectionParser;
 use Glueful\Support\FieldSelection\Parsers\RestProjectionParser;
-use Glueful\Support\FieldSelection\{FieldSelector, FieldTree, Projector, FieldNode};
+use Glueful\Support\FieldSelection\{FieldSelector, FieldTree, Projector, FieldNode, ResponseFieldContract};
 use Glueful\Support\FieldSelection\Exceptions\InvalidFieldSelectionException;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Glueful\Support\SensitiveParamRedactor;
@@ -75,6 +76,27 @@ final class FieldSelectionMiddleware implements RouteMiddleware
                 maxItems: (int)($opts['maxItems'] ?? 1000),
             );
 
+            // Refuse a selection over the limits (or, strict with a literal whitelist, naming an
+            // unknown field) BEFORE the handler: checked on its response, a POST committed and
+            // then answered 400. Advanced whitelist patterns can depend on the data, so they are
+            // still applied after; the limits are checked here for them too.
+            $literal = !(bool)($opts['useAdvancedPatterns'] ?? false);
+            $this->projector->validate(
+                $selector,
+                $literal && \is_array($opts['allowed'] ?? null) ? $opts['allowed'] : null,
+                $literal && \is_string($opts['whitelistKey'] ?? null) ? $opts['whitelistKey'] : null
+            );
+
+            // In strict mode, a handler declaring a ResponseData return type is a field contract:
+            // a path the DTO does not have is refused here, at any depth, before the handler.
+            if ($selector->strict && $route instanceof \Glueful\Routing\Route) {
+                $contract = ResponseFieldContract::forHandler($route->getHandler());
+                $unknown = $contract?->unknownPaths($tree) ?? [];
+                if ($contract !== null && $unknown !== []) {
+                    throw InvalidFieldSelectionException::unknownFields($unknown, $contract->fieldNames());
+                }
+            }
+
             // Stash for controllers/expanders DI
             $request->attributes->set(FieldSelector::class, $selector);
 
@@ -103,16 +125,37 @@ final class FieldSelectionMiddleware implements RouteMiddleware
             // Build comprehensive context for expanders
             $context = $this->buildContext($request, $payload);
 
+            // A Glueful envelope ({success, message, data, ...pagination}) is projected inside
+            // `data` only, so the envelope and pagination keys survive. Any other JSON payload is
+            // projected as a whole, as before.
+            $isEnvelope = self::isEnvelope($payload);
+            $target = $isEnvelope ? $payload['data'] : $payload;
+
+            if ($isEnvelope && !\is_array($target)) {
+                // Nothing to select from a scalar or null `data`.
+                return $response;
+            }
+
             if ($allowed !== null && (bool)($opts['useAdvancedPatterns'] ?? false)) {
                 // Advanced patterns (wildcards, "-exclusions", "field:if(cond)") are not literal
                 // field names: filter the tree with the matcher, then project without a literal list.
-                $selector = $this->applyAdvancedPatterns($selector, $allowed, $context, $payload);
+                $selector = $this->applyAdvancedPatterns($selector, $allowed, $context, $target);
                 $allowed = null;
                 $key = null;
             }
 
-            $projected = $this->projector->project($payload, $selector, $allowed, $key, $context);
-            $response->setContent((string)json_encode($projected));
+            $projected = $this->projector->project($target, $selector, $allowed, $key, $context);
+            if ($isEnvelope) {
+                $payload['data'] = $projected;
+                $projected = $payload;
+            }
+            if ($response instanceof JsonResponse) {
+                // Encode with the response's own options, so a selected response reads as the
+                // whole one does: plain json_encode() escaped `/` and non-ASCII characters.
+                $response->setData($projected);
+            } else {
+                $response->setContent((string)json_encode($projected));
+            }
 
             // Optional debug header (guarded)
             if ($request->query->getBoolean('fields_debug')) {
@@ -157,6 +200,13 @@ final class FieldSelectionMiddleware implements RouteMiddleware
         // Conditions such as if(owner)/if(public) evaluate against a single record's data.
         $data = \is_array($payload) && !array_is_list($payload) ? $payload : [];
         $filtered = $selector->tree->applyAdvancedWhitelist($whitelist, $context, $data);
+        // `*` has been expanded into the paths the patterns allow. Left in the tree, the projector
+        // would read it as "every field" and get around the patterns (`*,-password`).
+        if ($filtered->has('*')) {
+            $roots = $filtered->roots();
+            unset($roots['*']);
+            $filtered = FieldTree::fromRoots($roots);
+        }
 
         if ($selector->strict) {
             $rejected = array_values(array_filter(
@@ -175,6 +225,17 @@ final class FieldSelectionMiddleware implements RouteMiddleware
             maxFields: $selector->maxFields,
             maxItems: $selector->maxItems,
         );
+    }
+
+    /**
+     * Whether a decoded payload is the standard Glueful response envelope.
+     */
+    private static function isEnvelope(mixed $payload): bool
+    {
+        return \is_array($payload)
+            && !array_is_list($payload)
+            && \is_bool($payload['success'] ?? null)
+            && \array_key_exists('data', $payload);
     }
 
     private function parseCombined(?string $fields, ?string $expand): FieldTree

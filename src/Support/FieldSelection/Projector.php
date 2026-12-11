@@ -63,6 +63,27 @@ final class Projector
     }
 
     /**
+     * The checks that need only the selection, not the data: depth, field count and, in strict
+     * mode with a literal whitelist, unknown top-level fields. FieldSelectionMiddleware runs them
+     * before the handler, so a refused selection never reaches it (a POST does not commit and
+     * then answer 400). project() runs them again.
+     *
+     * @param array<string>|null $allowed
+     * @throws InvalidFieldSelectionException
+     */
+    public function validate(FieldSelector $selector, ?array $allowed = null, ?string $whitelistKey = null): void
+    {
+        if ($selector->empty()) {
+            return;
+        }
+        $allowedFields = $allowed;
+        if ($allowedFields === null && $whitelistKey !== null && isset($this->whitelist[$whitelistKey])) {
+            $allowedFields = $this->whitelist[$whitelistKey];
+        }
+        $this->guardTree($this->expandWildcards($selector->tree, $allowedFields), $selector, $allowedFields);
+    }
+
+    /**
      * Project a record (or list of records).
      * $data can be an array (assoc), an object (ArrayAccess/getter), or list<array>.
      *
@@ -103,8 +124,19 @@ final class Projector
         // Expand '*' into allowed list when present.
         $tree = $this->expandWildcards($selector->tree, $allowedFields);
 
-        // Guards
+        // Guards (FieldSelectionMiddleware has already run them before the handler; a direct
+        // caller relies on them here)
         $this->guardTree($tree, $selector, $allowedFields);
+
+        // `*` left unexpanded means there is no whitelist to expand it into: it selects every
+        // field, so the data is returned whole (`*,author.name` keeps `author` whole too). It
+        // returned `[]`, matching no field named "*". A whitelist has already replaced it.
+        if ($tree->has('*')) {
+            $duration = $this->metrics->endTimer('projection');
+            $memoryUsed = memory_get_usage(true) - $startMemory;
+            $this->metrics->recordProjectionMetrics($itemCount, 0, $duration, $memoryUsed, ['fast_path' => true]);
+            return $data;
+        }
 
         // Detect potential N+1 queries
         $this->detectN1Queries($tree, $data);

@@ -84,7 +84,7 @@ Content-Type: application/json
 
 {
   "success": true,
-  "message": "Created",
+  "message": "Created successfully",
   "data": {
     "uuid": "018e4c12-...",
     "title": "Hello, World",

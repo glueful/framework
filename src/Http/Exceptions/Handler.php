@@ -6,6 +6,7 @@ namespace Glueful\Http\Exceptions;
 
 use Glueful\Database\Exceptions\DatabaseExceptionInterface;
 use Glueful\Database\Exceptions\UniqueConstraintViolationException;
+use Glueful\Http\ErrorEnvelope;
 use Glueful\Http\Response;
 use Glueful\Http\Exceptions\Contracts\ExceptionHandlerInterface;
 use Glueful\Http\Exceptions\Contracts\RenderableException;
@@ -651,7 +652,7 @@ class Handler implements ExceptionHandlerInterface
         $details = [
             'code' => $statusCode,
             'error_code' => $this->deriveErrorCode($statusCode),
-            'timestamp' => date('c'),
+            'timestamp' => ErrorEnvelope::timestamp(),
             'request_id' => $this->getRequestId(),
         ];
 
@@ -707,6 +708,8 @@ class Handler implements ExceptionHandlerInterface
             404 => 'Not Found',
             405 => 'Method Not Allowed',
             409 => 'Conflict',
+            413 => 'Payload Too Large',
+            415 => 'Unsupported Media Type',
             422 => 'Unprocessable Entity',
             429 => 'Too Many Requests',
             500 => 'Internal Server Error',
@@ -721,20 +724,7 @@ class Handler implements ExceptionHandlerInterface
      */
     private function deriveErrorCode(int $statusCode): string
     {
-        return match ($statusCode) {
-            400 => 'BAD_REQUEST',
-            401 => 'UNAUTHORIZED',
-            403 => 'FORBIDDEN',
-            404 => 'NOT_FOUND',
-            405 => 'METHOD_NOT_ALLOWED',
-            409 => 'CONFLICT',
-            422 => 'UNPROCESSABLE_ENTITY',
-            429 => 'TOO_MANY_REQUESTS',
-            500 => 'INTERNAL_SERVER_ERROR',
-            503 => 'SERVICE_UNAVAILABLE',
-            504 => 'GATEWAY_TIMEOUT',
-            default => (string) $statusCode,
-        };
+        return ErrorEnvelope::codeFor($statusCode);
     }
 
     /**

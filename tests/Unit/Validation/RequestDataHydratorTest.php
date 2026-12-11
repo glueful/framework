@@ -130,10 +130,10 @@ final class RequestDataHydratorTest extends TestCase
             self::fail('expected ValidationException');
         } catch (ValidationException $e) {
             $errors = $e->errors();
-            self::assertSame(['The id field must be an integer.'], $errors['id']);
-            self::assertSame(['The page field must be an integer.'], $errors['page']);
-            self::assertSame(['The archived field must be true or false.'], $errors['archived']);
-            self::assertSame(['The ratio field must be a number.'], $errors['ratio']);
+            self::assertSame(['Expected type integer.'], $errors['id']);
+            self::assertSame(['Expected type integer.'], $errors['page']);
+            self::assertSame(['Expected type boolean.'], $errors['archived']);
+            self::assertSame(['Expected type number.'], $errors['ratio']);
         }
     }
 

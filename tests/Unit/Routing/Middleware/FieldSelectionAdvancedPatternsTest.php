@@ -6,6 +6,7 @@ namespace Glueful\Tests\Unit\Routing\Middleware;
 
 use Glueful\Routing\Middleware\FieldSelectionMiddleware;
 use Glueful\Routing\Route;
+use Glueful\Routing\Router;
 use Glueful\Support\FieldSelection\Projector;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -108,9 +109,9 @@ final class FieldSelectionAdvancedPatternsTest extends TestCase
      */
     private function dispatch(array $fieldsConfig, string $fields, ?array $user = null): Response
     {
-        /** @var Route $route */
-        $route = (new \ReflectionClass(Route::class))->newInstanceWithoutConstructor();
-        $route->setFieldsConfig($fieldsConfig);
+        /** @var Router $router */
+        $router = (new \ReflectionClass(Router::class))->newInstanceWithoutConstructor();
+        $route = (new Route($router, 'GET', '/things', static fn() => null))->setFieldsConfig($fieldsConfig);
 
         $request = Request::create('/things', 'GET', ['fields' => $fields]);
         $request->attributes->set('_route', $route);
