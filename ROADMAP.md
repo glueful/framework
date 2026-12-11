@@ -23,6 +23,18 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.109.0 — Azmidi (Released 2026-12-11)
+- **Typed request bodies and values** — unreadable bodies are `400` (`Malformed JSON body.`, `The request body must
+  be a JSON object.`); wrong types, `null`s and out-of-range integers are `422` with one wording per problem
+  (`This field is required.`, `Expected type integer.`) instead of `500`s or capped values.
+- **Field selection** — selects inside the envelope's `data`; dotted paths narrow; `*` selects all; errors use the
+  standard envelope with the reason in `error.details`; syntax, limits, whitelists and (in strict mode) a handler's
+  `ResponseData` return type are checked before the handler; selected responses keep their JSON encoding.
+- **Error envelope** — `error_code` on every error (router 404/405 included, 413/415 named), UTC timestamps,
+  `X-Request-Id` on every response, the request log's own id.
+- **Typed output** — a `null` from a handler declaring a typed response is a `500`.
+- Notes: minor; error bodies and messages change — see the changelog's upgrade notes. No schema changes.
+
 ### 1.108.1 — Azha (Released 2026-12-10)
 - **PostgreSQL soft-delete detection via `pg_catalog`** — resolves the table as the query does (search_path, schema
   qualifier, quoted case); a same-named table in another schema no longer decides, a qualified table is filtered,

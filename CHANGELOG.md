@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.109.0] - 2026-12-11 — Azmidi
+
+Typed requests and `?fields=` answer the way clients are told they will: bad bodies are `400`s, bad values `422`s with one wording, field-selection errors in the standard envelope and refused before the handler, and every error carries a code, a UTC timestamp and the request's id.
+
 ### Added
 
 - **Every response carries `X-Request-Id`.** It is the request's own id, the same value an error body's `request_id` carries and the request log records. The application sets it on every response, replacing any a handler set; a client-sent `X-Request-Id` is not echoed.
@@ -38,6 +42,16 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **413 and 415 have their own codes and messages.** They fell through to `error_code` `"413"` and the message `An error occurred`. They are now `PAYLOAD_TOO_LARGE` and `UNSUPPORTED_MEDIA_TYPE`, with `Payload Too Large` and `Unsupported Media Type` when the error has no message of its own.
 - **Error timestamps are UTC.** `error.timestamp` followed the server's timezone (`-05:00` on a server set to New York). Error bodies from `Response::error()`, the exception handler and `SecureErrorResponse` now use UTC with a `+00:00` offset.
 - **The request log records the request's own id.** `Application::handle()` read the id before the per-request reset, so the log line carried the previous request's id (or one the reset discarded), not the one in the response.
+
+### Upgrade Notes
+
+- **Field-selection error bodies changed.** A bad `?fields=` is still a `400`, but in the standard error envelope: read the reason from `error.details.reason` (it was `error.code`) and its members from `error.details` (they were in `error.meta`). `error.code` is now the status, `400`.
+- **Request-DTO bodies must be JSON objects.** Malformed JSON is a `400` `Malformed JSON body.` (it was a `422` with `errors.body`), and a JSON array or bare value is a `400` `The request body must be a JSON object.` (it was read as the fields). An empty body, `{}` and `[]` still mean no fields.
+- **Request-DTO messages changed.** Clients matching on message text: every missing field reads `This field is required.`, and a path, query or list value of the wrong type reads `Expected type integer.` (`number`, `boolean`, `string`). A `null` for a non-nullable field is now `422` `This field must not be null.`, and an integer outside PHP's range is `422` `Value is out of range.` (it was capped).
+- **Strict `#[Fields]` routes whose handler declares a `ResponseData` return type now refuse unknown `?fields=` paths** with `400` `INVALID_FIELDS` before the handler. Check strict routes' clients for selections naming fields the DTO doesn't have; non-strict routes are unchanged.
+- **`?fields=*` returns every field** on a route without a whitelist; it returned `[]`.
+- **A handler declaring a typed response that returns `null` is now a `500`** (it was an empty `200`). Return the DTO, or drop the typed return type for an intentionally empty response.
+- Error `timestamp`s are now UTC, and every response carries `X-Request-Id`; a proxy or client that sets its own `X-Request-Id` gets the server's id back, not its own.
 
 ## [1.108.1] - 2026-12-10 — Azha
 
