@@ -72,6 +72,10 @@ class LogCleanupTask
     public function cleanDatabaseLogs(int $retentionDays): void
     {
         try {
+            if (!$this->hasDatabaseLogs()) {
+                return;
+            }
+
             $cutoffDate = date('Y-m-d H:i:s', time() - ($retentionDays * 24 * 60 * 60));
 
             /** @var int $affected */
@@ -95,6 +99,10 @@ class LogCleanupTask
     public function cleanDatabaseLogsByChannel(): void
     {
         try {
+            if (!$this->hasDatabaseLogs()) {
+                return;
+            }
+
             $pruner = new DatabaseLogPruner(context: $this->context);
             $deleted = $pruner->pruneByChannel();
 
@@ -102,6 +110,24 @@ class LogCleanupTask
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Failed to clean database logs by channel: " . $e->getMessage();
         }
+    }
+
+    /**
+     * The table is created by the first record logged to the database, which is off by default.
+     */
+    private function hasDatabaseLogs(): bool
+    {
+        return $this->connection->getSchemaBuilder()->hasTable('activity_logs');
+    }
+
+    /**
+     * What the cleanup has done so far
+     *
+     * @return array{deleted_files: int, deleted_db_logs: int, bytes_freed: int, errors: string[]}
+     */
+    public function getStats(): array
+    {
+        return $this->stats;
     }
 
     /**

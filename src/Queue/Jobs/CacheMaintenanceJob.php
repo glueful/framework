@@ -16,29 +16,13 @@ use Throwable;
  * Queue wrapper for cache maintenance tasks. Provides reliable execution
  * with retry mechanisms, monitoring, and error handling for cache cleanup operations.
  *
- * Supported Operations:
- * - clearExpiredKeys: Remove expired cache entries
- * - optimizeCache: Defragment and optimize cache storage
- * - fullCleanup: Complete maintenance cycle (clear + optimize)
+ * Runs the whole of CacheMaintenanceTask: deletes the file cache's expired entries and nothing
+ * else in its folder. The operations `clearExpiredKeys`, `optimizeCache` and `fullCleanup` are
+ * accepted and all do the same.
  *
  * Usage:
  * ```php
- * // Queue specific operation
- * app(\Glueful\Queue\QueueManager::class)->push(
- *     CacheMaintenanceJob::class,
- *     ['operation' => 'clearExpiredKeys'],
- *     'maintenance'
- * );
- *
- * // Queue with options
- * app(\Glueful\Queue\QueueManager::class)->push(
- *     CacheMaintenanceJob::class,
- *     ['operation' => 'optimizeCache', 'options' => ['verbose' => true]],
- *     'maintenance'
- * );
- *
- * // Full maintenance cycle
- * app(\Glueful\Queue\QueueManager::class)->push(
+ * app($context, \Glueful\Queue\QueueManager::class)->push(
  *     CacheMaintenanceJob::class,
  *     ['operation' => 'fullCleanup'],
  *     'maintenance'
@@ -66,22 +50,12 @@ class CacheMaintenanceJob extends Job
     {
         $data = $this->getData();
         $operation = $data['operation'] ?? 'clearExpiredKeys';
-        $options = $data['options'] ?? [];
 
-        $task = new CacheMaintenanceTask();
+        if (!in_array($operation, ['clearExpiredKeys', 'optimizeCache', 'fullCleanup'], true)) {
+            throw new \InvalidArgumentException("Unknown operation: {$operation}");
+        }
 
-        $result = match ($operation) {
-            'clearExpiredKeys' => (function () use ($task) {
-                $task->clearExpiredKeys();
-                return $task->handle();
-            })(),
-            'optimizeCache' => (function () use ($task) {
-                $task->optimizeCache();
-                return $task->handle();
-            })(),
-            'fullCleanup' => $task->handle($options),
-            default => throw new \InvalidArgumentException("Unknown operation: {$operation}")
-        };
+        $result = (new CacheMaintenanceTask($this->context))->handle();
 
         $logger = $this->jobLogger();
         $logger->info('Cache maintenance job completed', [

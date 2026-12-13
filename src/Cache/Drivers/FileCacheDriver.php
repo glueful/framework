@@ -547,6 +547,66 @@ class FileCacheDriver implements CacheStore
     }
 
     /**
+     * Delete the entries whose expiry has passed.
+     *
+     * An expired entry is otherwise deleted only when its key is read again. Only this driver's
+     * own files are touched: by default the directory also holds the compiled container, the
+     * route cache and other files that are not cache entries.
+     *
+     * @return int Number of entries deleted
+     */
+    public function purgeExpired(): int
+    {
+        $metaFiles = $this->fileFinder->createFinder()->files()->in($this->directory)
+            ->depth('< 2')
+            ->name('/^[0-9a-f]{30,32}\\' . self::META_EXT . '$/');
+
+        $purged = 0;
+        // The list is taken first: entries are deleted while it is walked.
+        foreach (iterator_to_array($metaFiles, false) as $file) {
+            $metaPath = $file->getPathname();
+            $entry = substr($metaPath, 0, -strlen(self::META_EXT));
+            if (!$this->hasRunOut($metaPath)) {
+                continue;
+            }
+
+            // Read again under the entry's lock: setNx() and increment() may have renewed it.
+            $deleted = $this->withLockFile($entry . self::FILE_EXT . '.lock', function () use ($entry, $metaPath) {
+                if (!$this->hasRunOut($metaPath)) {
+                    return false;
+                }
+                $disk = $this->storage->disk($this->disk);
+                foreach ([self::FILE_EXT, self::ZSET_EXT, self::META_EXT] as $extension) {
+                    $relative = $this->toRelative($entry . $extension);
+                    if ($disk->fileExists($relative)) {
+                        $disk->delete($relative);
+                    }
+                }
+                return true;
+            }, true);
+
+            if ($deleted === true) {
+                $purged++;
+            }
+        }
+
+        if ($this->statsCacheEnabled && $this->statsTotalKeys !== null) {
+            $this->statsTotalKeys = max(0, $this->statsTotalKeys - $purged);
+            $this->statsExpiredKeys = max(0, ($this->statsExpiredKeys ?? 0) - $purged);
+        }
+
+        return $purged;
+    }
+
+    /** Whether a readable meta file says its entry has expired. An unreadable one may be mid-write. */
+    private function hasRunOut(string $metaPath): bool
+    {
+        $meta = $this->loadFromFile($metaPath);
+
+        return is_array($meta) && $this->isExpiredMeta($meta);
+    }
+
+    /**
      * Add to sorted set
      *
      * @param string $key Set key

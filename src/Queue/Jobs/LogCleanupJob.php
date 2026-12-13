@@ -69,41 +69,26 @@ class LogCleanupJob extends Job
         $cleanupType = $data['cleanupType'] ?? 'all';
         $options = $data['options'] ?? [];
 
-        $task = new LogCleanupTask();
+        if (!in_array($cleanupType, ['filesystem', 'database', 'channel', 'all'], true)) {
+            throw new \InvalidArgumentException("Unknown cleanup type: {$cleanupType}");
+        }
 
-        // Get retention days from options or use default
+        $task = new LogCleanupTask($this->context);
         $retentionDays = (int) ($options['retention_days'] ?? 30);
 
-        $result = match ($cleanupType) {
-            'filesystem' => (function () use ($task, $retentionDays) {
-                $task->cleanFileSystemLogs($retentionDays);
-                $task->logResults();
-                return ['deleted_files' => 0, 'deleted_db_logs' => 0, 'bytes_freed' => 0];
-            })(),
-            'database' => (function () use ($task, $retentionDays) {
-                $task->cleanDatabaseLogs($retentionDays);
-                $task->logResults();
-                return ['deleted_files' => 0, 'deleted_db_logs' => 0, 'bytes_freed' => 0];
-            })(),
-            'channel' => (function () use ($task) {
-                $task->cleanDatabaseLogsByChannel();
-                $task->logResults();
-                return ['deleted_files' => 0, 'deleted_db_logs' => 0, 'bytes_freed' => 0];
-            })(),
-            'all' => $task->handle([
-                'retention_days' => $retentionDays,
-                'use_channel_retention' => true,
-            ]),
-            default => throw new \InvalidArgumentException("Unknown cleanup type: {$cleanupType}")
-        };
+        if ($cleanupType === 'filesystem' || $cleanupType === 'all') {
+            $task->cleanFileSystemLogs($retentionDays);
+        }
+        if ($cleanupType === 'database') {
+            $task->cleanDatabaseLogs($retentionDays);
+        }
+        if ($cleanupType === 'channel' || $cleanupType === 'all') {
+            $task->cleanDatabaseLogsByChannel();
+        }
+        $task->logResults();
 
         $logger = $this->jobLogger();
-        $logger->info('Log cleanup completed', [
-            'cleanup_type' => $cleanupType,
-            'deleted_files' => $result['deleted_files'] ?? 0,
-            'deleted_db_logs' => $result['deleted_db_logs'] ?? 0,
-            'bytes_freed' => $result['bytes_freed'] ?? 0
-        ]);
+        $logger->info('Log cleanup completed', ['cleanup_type' => $cleanupType] + $task->getStats());
     }
 
 
