@@ -128,6 +128,30 @@ SQL;
      */
     public function findReplayedSession(string $refreshToken): ?array
     {
+        $row = $this->findTokenOfActiveSession($refreshToken);
+        if ($row === null || !$this->isReplay($row['status'], $row['consumed_at'])) {
+            return null;
+        }
+
+        return ['session_uuid' => $row['session_uuid'], 'user_uuid' => $row['user_uuid']];
+    }
+
+    /**
+     * Whether the token was rotated within the grace period and its session goes on: the caller
+     * was refused because another refresh got there first, and that one has the new tokens.
+     */
+    public function wasJustRotated(string $refreshToken): bool
+    {
+        $row = $this->findTokenOfActiveSession($refreshToken);
+
+        return $row !== null
+            && $row['status'] === 'consumed'
+            && !$this->isReplay($row['status'], $row['consumed_at']);
+    }
+
+    /** @return array{session_uuid: string, user_uuid: string, status: string, consumed_at: string|null}|null */
+    private function findTokenOfActiveSession(string $refreshToken): ?array
+    {
         $stmt = $this->db->getPDO()->prepare(<<<'SQL'
 SELECT rt.session_uuid, rt.user_uuid, rt.status, rt.consumed_at
 FROM auth_refresh_tokens rt
@@ -138,11 +162,16 @@ LIMIT 1
 SQL);
         $stmt->execute(['token_hash' => $this->hashToken($refreshToken)]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($row === false || !$this->isReplay((string) $row['status'], $row['consumed_at'])) {
+        if ($row === false) {
             return null;
         }
 
-        return ['session_uuid' => (string) $row['session_uuid'], 'user_uuid' => (string) $row['user_uuid']];
+        return [
+            'session_uuid' => (string) $row['session_uuid'],
+            'user_uuid' => (string) $row['user_uuid'],
+            'status' => (string) $row['status'],
+            'consumed_at' => $row['consumed_at'],
+        ];
     }
 
     private function isReplay(string $tokenStatus, ?string $consumedAt): bool
@@ -179,6 +208,16 @@ SQL);
         try {
             $pdo->beginTransaction();
 
+            $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $lockWaitStartedAt = microtime(true);
+            if ($driver === 'sqlite') {
+                // SQLite has no FOR UPDATE, and a transaction that has read cannot wait for another
+                // one's write lock: its own write fails at once. Writing first waits for the lock,
+                // so the read below sees what the other refresh did.
+                $pdo->prepare('UPDATE auth_refresh_tokens SET status = status WHERE token_hash = :token_hash')
+                    ->execute(['token_hash' => $oldHash]);
+            }
+
             $selectSql = <<<'SQL'
 SELECT
     rt.uuid,
@@ -198,9 +237,8 @@ JOIN auth_sessions s ON s.uuid = rt.session_uuid
 WHERE rt.token_hash = :token_hash
 LIMIT 1
 SQL;
-            $selectSql .= RowLock::clause((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME), RowLock::UPDATE);
+            $selectSql .= RowLock::clause($driver, RowLock::UPDATE);
             $selectStmt = $pdo->prepare($selectSql);
-            $lockWaitStartedAt = microtime(true);
             $selectStmt->execute(['token_hash' => $oldHash]);
             $current = $selectStmt->fetch(PDO::FETCH_ASSOC);
             $lockWaitMs = (int) round((microtime(true) - $lockWaitStartedAt) * 1000);

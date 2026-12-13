@@ -28,6 +28,11 @@ class RefreshTokenRepository
         return $this->store->findReplayedSession($refreshToken);
     }
 
+    public function wasJustRotated(string $refreshToken): bool
+    {
+        return $this->store->wasJustRotated($refreshToken);
+    }
+
     public function revokeSessionFamily(string $sessionUuid): void
     {
         $this->store->revokeSessionScope($sessionUuid);

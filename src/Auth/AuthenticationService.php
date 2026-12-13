@@ -546,6 +546,15 @@ class AuthenticationService
         return $this->refreshService->refresh($refreshToken);
     }
 
+    /**
+     * Why {@see refreshTokens()} returned null: true when another refresh of the same token won
+     * within the last {@see RefreshTokenStore::REPLAY_GRACE_SECONDS} seconds. The session goes on
+     * with the winner's tokens, so the client must keep those; false means it has to sign in again.
+     */
+    public function refreshLostRace(string $refreshToken): bool
+    {
+        return $this->refreshService->lostRace($refreshToken);
+    }
 
     /**
      * Check if user is authenticated

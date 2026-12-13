@@ -52,6 +52,7 @@ abstract class AuthAppTestCase extends TestCase
             'stores' => ['array' => ['driver' => 'array']],
         ]);
         $this->writeConfig('session', ['jwt_key' => 'test-key-that-is-long-enough-for-hs256']);
+        $this->beforeBoot();
 
         $this->app = Framework::create($this->appPath)->boot(allowReboot: true);
 
@@ -65,6 +66,11 @@ abstract class AuthAppTestCase extends TestCase
         $this->users = new InMemoryUserProvider();
         $this->setUserStatus('active');
         $this->bind(UserProviderInterface::class, $this->users);
+    }
+
+    /** Where a test writes the config it needs on top of the one above. */
+    protected function beforeBoot(): void
+    {
     }
 
     protected function tearDown(): void

@@ -19,6 +19,8 @@ final class InMemoryUserProvider implements UserProviderInterface
     private array $byUuid = [];
     /** @var array<string, array{password: string, identity: UserIdentity}> */
     private array $byLogin = [];
+    /** @var (\Closure(): void)|null */
+    private ?\Closure $onNextFind = null;
 
     /**
      * Register an identity, optionally with a password and one or more login identifiers
@@ -33,8 +35,20 @@ final class InMemoryUserProvider implements UserProviderInterface
         return $this;
     }
 
+    /** Run something once, during the next findByUuid(): what another request does meanwhile. */
+    public function onNextFind(\Closure $callback): void
+    {
+        $this->onNextFind = $callback;
+    }
+
     public function findByUuid(string $uuid): ?UserIdentity
     {
+        $callback = $this->onNextFind;
+        $this->onNextFind = null;
+        if ($callback !== null) {
+            $callback();
+        }
+
         return $this->byUuid[$uuid] ?? null;
     }
 

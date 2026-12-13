@@ -42,7 +42,8 @@ final class SessionController
         tags: ['Authentication'],
     )]
     #[ApiResponseAttribute(200, description: 'Session refreshed')]
-    #[ApiResponseAttribute(401, description: 'Missing or expired refresh cookie')]
+    #[ApiResponseAttribute(401, description: 'Missing or expired refresh cookie, or, with error_code '
+        . 'TOKEN_ALREADY_REFRESHED, one that another request has just refreshed')]
     #[ApiResponseAttribute(403, description: 'Request is not same-origin')]
     public function refresh(Request $request): Response
     {
@@ -62,6 +63,16 @@ final class SessionController
         }
 
         $rotated = $this->auth->refreshTokens($refreshToken);
+        if ($rotated === null && $this->auth->refreshLostRace($refreshToken)) {
+            // Another refresh of this cookie (a second tab) won. Its response sets the new cookies
+            // and may already have arrived, so this one must not touch them.
+            return new JsonResponse([
+                'success' => false,
+                'message' => 'Session already refreshed. Retry with the current cookies.',
+                'code' => 401,
+                'error_code' => 'TOKEN_ALREADY_REFRESHED',
+            ], 401);
+        }
         if ($rotated === null) {
             // A dead refresh credential leaves nothing worth keeping in the browser.
             return $this->issuer->clear(

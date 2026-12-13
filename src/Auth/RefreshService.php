@@ -151,6 +151,12 @@ class RefreshService
         ];
     }
 
+    /** After refresh() refused the token: whether another refresh of it won a moment ago. */
+    public function lostRace(string $refreshToken): bool
+    {
+        return $this->refreshTokenRepository->wasJustRotated($refreshToken);
+    }
+
     private function fail(string $reason, float $startedAt, string $sessionUuid = '', string $userUuid = ''): null
     {
         $this->incrementMetric('auth_refresh_fail_total');
