@@ -190,7 +190,14 @@ class UploadController extends BaseController
                 GenerateBlobVariantsJob::dispatchFor($this->getContext(), $blobUuid);
             }
 
-            if ((bool) ($thumbCfg['enabled'] ?? true)) {
+            // Read back as the route will read it: the database may fill timestamps itself, and the
+            // hook may have changed the visibility.
+            $stored = $blobUuid !== '' ? $this->blobs->findByUuidWithDeleteFilter($blobUuid) : null;
+
+            // A thumbnail file has no row of its own, so nothing could keep it private: a private
+            // image gets a link to a resized copy instead.
+            $private = $visibility !== 'public' || ($stored['visibility'] ?? 'public') !== 'public';
+            if (!$private && (bool) ($thumbCfg['enabled'] ?? true)) {
                 try {
                     $result['thumb_url'] = $uploader->generateThumbnailFor(
                         $fileInput,
@@ -212,19 +219,24 @@ class UploadController extends BaseController
                 }
             }
 
-            // Add visibility to response, and the version a `?v=` URL names (see BlobVersion),
-            // read back as the route will read it: the database may fill timestamps itself.
-            $result['visibility'] = $visibility;
-            $stored = $blobUuid !== '' ? $this->blobs->findByUuidWithDeleteFilter($blobUuid) : null;
+            // Add visibility to response, and the version a `?v=` URL names (see BlobVersion).
+            $result['visibility'] = $stored['visibility'] ?? $visibility;
             if ($stored !== null) {
                 $result['version'] = BlobVersion::of($stored);
+            }
+            if ($private) {
+                $result = $this->withoutStorageName($request, $result, $stored ?? ['uuid' => $blobUuid], $thumbCfg);
             }
 
             return Response::created($result, 'Upload successful');
         } catch (ValidationException $e) {
             return Response::error($e->getMessage(), Response::HTTP_BAD_REQUEST);
         } catch (UploadException $e) {
-            return Response::error($e->getMessage(), Response::HTTP_INTERNAL_SERVER_ERROR);
+            // The storage's message holds the name the file was to be stored under, and a write that
+            // failed late may have left it there.
+            $this->logger->error('upload.failed', ['error' => $e->getMessage()]);
+
+            return Response::error('Upload failed', Response::HTTP_INTERNAL_SERVER_ERROR);
         } finally {
             if ($tempFile !== null && is_file($tempFile)) {
                 @unlink($tempFile);
@@ -260,7 +272,11 @@ class UploadController extends BaseController
         }
 
         $rawPath = (string) ($blob['url'] ?? '');
-        $blob['url'] = $this->resolveBlobUrl($blob);
+        // The storage address of a private blob never expires where its bucket has a public one.
+        // Its route decides who may have it. A signed link is another permission (signedUrl()).
+        $blob['url'] = ($blob['visibility'] ?? 'private') === 'public'
+            ? $this->resolveBlobUrl($blob)
+            : $this->blobRoute($request, $blob);
         $blob['version'] = BlobVersion::of($blob);
 
         $native = $this->maybeNativeUrl($blob, $rawPath);
@@ -350,7 +366,7 @@ class UploadController extends BaseController
 
         $size = isset($blob['size']) ? (int) $blob['size'] : null;
 
-        return $this->responder->file($request, $disk, $path, $mime, $size, $cacheControl);
+        return $this->responder->file($request, $disk, $path, $mime, $size, $cacheControl, $blob);
     }
 
     /**
@@ -400,9 +416,7 @@ class UploadController extends BaseController
             $ttl = $maxTtl;
         }
 
-        $base = $this->publicUrlProvider?->publicBaseUrl($blob) ?? $request->getSchemeAndHttpHost();
-        $baseUrl = self::blobUrl($this->getContext(), $base, $uuid);
-        $signedUrl = SignedUrl::make($this->getContext())->generate($baseUrl, $ttl);
+        $signedUrl = SignedUrl::make($this->getContext())->generate($this->blobRoute($request, $blob), $ttl);
 
         $rawPath = (string) ($blob['url'] ?? '');
         $native = $this->maybeNativeUrl($blob, $rawPath);
@@ -499,6 +513,79 @@ class UploadController extends BaseController
         $disk = $this->resolveDisk($blob);
 
         return $path !== '' ? $this->urls->url($path, $disk) : '';
+    }
+
+    /**
+     * The blob's own route, on the origin its links are made for.
+     *
+     * @param array<string, mixed> $blob
+     */
+    private function blobRoute(Request $request, array $blob): string
+    {
+        $origin = $this->publicUrlProvider?->publicBaseUrl($blob) ?? $request->getSchemeAndHttpHost();
+
+        return self::blobUrl($this->getContext(), $origin, (string) ($blob['uuid'] ?? ''));
+    }
+
+    /**
+     * The answer to a private upload, without the name its file is stored under: `url` is a signed
+     * link, or the plain route when the uploader may not have one, `thumb_url` the same for a
+     * resized copy, `filename` the blob's uuid and extension, and `path` null.
+     *
+     * @param array<string, mixed> $result
+     * @param array<string, mixed> $blob
+     * @param array<string, mixed> $thumbCfg
+     * @return array<string, mixed>
+     */
+    private function withoutStorageName(Request $request, array $result, array $blob, array $thumbCfg): array
+    {
+        $mime = (string) ($result['mime_type'] ?? '');
+        $resized = (bool) ($thumbCfg['enabled'] ?? true)
+            && (bool) $this->getConfig('filesystem.uploader.thumbnail_enabled', true)
+            && (bool) $this->getConfig('uploads.image_processing.enabled', true)
+            && $this->formatFromMime($mime) !== null
+            && $this->media?->supportsThumbnail($mime) === true;
+
+        $result['url'] = $this->linkForUploader($request, $blob);
+        $size = array_filter([
+            'width' => (int) ($thumbCfg['width'] ?? 400),
+            'height' => (int) ($thumbCfg['height'] ?? 400),
+            'quality' => (int) ($thumbCfg['quality'] ?? 0),
+        ], static fn(int $value): bool => $value > 0);
+        // Cropped to fill the size, as a thumbnail file is.
+        $result['thumb_url'] = !$resized
+            ? null
+            : $this->linkForUploader($request, $blob, array_map('strval', $size) + ['fit' => 'cover']);
+        $result['filename'] = BlobResponder::downloadName((string) ($blob['uuid'] ?? ''), (string) $result['filename']);
+        $result['path'] = null;
+
+        return $result;
+    }
+
+    /**
+     * @param array<string, mixed> $blob
+     * @param array<string, string> $params
+     */
+    private function linkForUploader(Request $request, array $blob, array $params = []): string
+    {
+        $url = $this->blobRoute($request, $blob);
+        $maySign = (bool) $this->getConfig('uploads.signed_urls.enabled', true)
+            && $this->accessPolicy->authorizeAccess(
+                $blob,
+                new BlobAccessContext(BlobAction::SIGN, $this->access->authenticatedUserUuid(), false),
+            );
+        if ($maySign) {
+            try {
+                $ttl = max(1, (int) $this->getConfig('uploads.signed_urls.ttl', 3600));
+
+                return SignedUrl::make($this->getContext())->generate($url, $ttl, $params);
+            } catch (\RuntimeException $exception) {
+                // No signing secret is configured. The file is stored, so the upload has worked.
+                $this->logger->warning('upload.link_not_signed', ['error' => $exception->getMessage()]);
+            }
+        }
+
+        return $params === [] ? $url : $url . '?' . http_build_query($params);
     }
 
     /**
@@ -617,12 +704,19 @@ class UploadController extends BaseController
         }
 
         $disk = $this->resolveDisk($blob);
+        $diskConfig = (array) $this->urls->diskConfig($disk);
+        // A native URL holds the file's name. On a disk with a public address that name opens the
+        // file for ever, whatever the URL's own expiry.
+        $publicAddress = (string) ($diskConfig['cdn_base_url'] ?? $diskConfig['base_url'] ?? '');
+        if (($blob['visibility'] ?? 'private') !== 'public' && $publicAddress !== '') {
+            return null;
+        }
 
         return self::nativeUrlViaRegistry(
             $this->storage->drivers(),
             $policy,
             $disk,
-            (array) $this->urls->diskConfig($disk),
+            $diskConfig,
             (string) ($blob['visibility'] ?? 'private'),
             $rawPath,
             (int) $this->getConfig('uploads.signed_urls.ttl', 3600)

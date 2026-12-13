@@ -355,7 +355,7 @@ final class UploadControllerVariantTest extends TestCase
         self::assertSame(200, $first->getStatusCode(), 'the copy is made and served the first time');
         self::assertSame(302, $second->getStatusCode());
         self::assertMatchesRegularExpression(
-            '~^https://bucket\.example/_variants/' . $this->blobUuid . '/[^/]+/[a-f0-9]{16}\.png\?expires=300$~',
+            '~^https://bucket\.example/_variants/' . $this->blobUuid . '/[^/]+/[a-f0-9]{32}\.png\?expires=300$~',
             (string) $second->headers->get('Location'),
         );
         // A cache keeps the redirect for half the URL's life, so it never hands out an expired one.
@@ -405,7 +405,15 @@ final class UploadControllerVariantTest extends TestCase
             $registry,
         );
 
-        return new \Glueful\Uploader\BlobVariantStore($storage, 'uploads', 'cloud', '_variants', 32, $redirectTtl);
+        return new \Glueful\Uploader\BlobVariantStore(
+            $storage,
+            'uploads',
+            'cloud',
+            '_variants',
+            32,
+            $redirectTtl,
+            secret: 'the-application-key',
+        );
     }
 
     private function useStore(\Glueful\Uploader\BlobVariantStore $store): void

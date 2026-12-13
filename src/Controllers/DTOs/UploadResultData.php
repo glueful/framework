@@ -24,6 +24,10 @@ use Glueful\Http\Contracts\ResponseData;
  * Nullable media fields (`thumb_url`/`width`/`height`/`duration_s`) reflect the
  * type-only metadata path: without `glueful/media` they come back null.
  *
+ * A private upload's answer never holds the name its file is stored under: `url` and `thumb_url` are
+ * links to the blob's own route, signed when the uploader may have one, `filename` is the blob's uuid
+ * and extension, and `path` is null.
+ *
  * The envelope `message` is supplied via {@see HasResponseMessage::responseMessage()}
  * and stored in a PRIVATE promoted property so it is NOT serialized into `data`.
  */
@@ -39,7 +43,7 @@ final class UploadResultData implements ResponseData, HasResponseMessage
         public readonly ?int $height,
         public readonly ?int $duration_s,
         public readonly string $filename,
-        public readonly string $path,
+        public readonly ?string $path,
         public readonly string $blob_uuid,
         public readonly string $visibility,
         private readonly string $message = 'Upload successful',

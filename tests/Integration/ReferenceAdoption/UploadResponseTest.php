@@ -98,7 +98,11 @@ final class UploadResponseTest extends TestCase
         self::assertSame([
             'success' => true,
             'message' => 'Blob metadata',
-            'data'    => self::BLOB + ['version' => \Glueful\Uploader\BlobVersion::of(self::BLOB)],
+            'data'    => array_replace(self::BLOB, [
+                // A private blob's details hold its route, never the name its file is stored under.
+                'url'     => 'http://localhost' . api_prefix($this->context) . '/blobs/blob-1111-2222',
+                'version' => \Glueful\Uploader\BlobVersion::of(self::BLOB),
+            ]),
         ], $body);
 
         // native_url MUST NOT appear when absent.

@@ -216,17 +216,18 @@ the "What would close it" column is the work item.
   integrate a real scanner, e.g. ClamAV) — only worth it if uploads are served
   from an origin where the serving-side headers don't apply.
 
-### Exotic stored filenames can fail blob downloads
+### A bucket with a public address does not know which blobs are private
 
-- **Where:** `Glueful\Controllers\UploadController::contentDispositionFor()`
-- **What:** Symfony's `HeaderUtils::makeDisposition()` throws for filenames
-  containing `%` or non-ASCII bytes, so a blob row with such a stored basename
-  would 500 on download instead of serving.
-- **Why accepted:** Framework-generated filenames are ASCII
-  (`time_hex.ext`); only manually inserted rows hit this, and failing loudly
-  on malformed metadata is safer than improvising a header.
-- **What would close it:** Catch the exception and fall back to a sanitized
-  ASCII filename with the original as the RFC 5987 `filename*` parameter.
+- **Where:** disks with `cdn_base_url` or `base_url`, `Glueful\Uploader\BlobResponder`,
+  `Glueful\Controllers\UploadController`, `Glueful\Uploader\BlobVariantStore`
+- **What:** The CDN serves every object to whoever knows its name. A private blob on such a disk is
+  protected by that name alone: 64 random bits, which the framework's own answers about a private
+  blob do not hold. Making a public blob private does not take back an address that was already given
+  out. Whether a disk has a public address is judged by those two settings: a bucket opened at the
+  provider without them still gets `native_url` links, which hold the name.
+- **Why accepted:** Public and private files on one disk are in use, and moving them is the
+  application's decision.
+- **What would close it:** A disk without a public address for private files.
 
 ---
 

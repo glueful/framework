@@ -148,7 +148,10 @@ class ResourceController extends BaseController
         // Apply optional field-level permissions
         $result = $this->applyFieldPermissions($result, $table, 'read');
 
-        $data = $result['data'] ?? [];
+        $data = array_map(
+            fn($row) => is_array($row) ? $this->withoutPrivateStorageName($table, $row) : $row,
+            $result['data'] ?? [],
+        );
         $meta = $result;
         unset($meta['data']); // Remove data from meta
         return Response::successWithMeta($data, $meta, 'Resource list retrieved successfully');
@@ -198,6 +201,9 @@ class ResourceController extends BaseController
 
         // Apply optional field-level permissions
         $result = $this->applyFieldPermissions($result, $table, 'read');
+        if (is_array($result)) {
+            $result = $this->withoutPrivateStorageName($table, $result);
+        }
 
         return Response::success($result);
     }
@@ -474,6 +480,22 @@ class ResourceController extends BaseController
     // =================================================================
     // Helper Methods
     // =================================================================
+
+    /**
+     * A blob's row without `url`, the name its file is stored under, unless the row says that the
+     * blob is public: a bucket with a public address serves the file to whoever knows that name.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function withoutPrivateStorageName(string $table, array $row): array
+    {
+        if (strtolower($table) === 'blobs' && ($row['visibility'] ?? null) !== 'public') {
+            unset($row['url']);
+        }
+
+        return $row;
+    }
 
     /**
      * Parse query conditions from request parameters
