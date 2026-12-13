@@ -2,6 +2,7 @@
 
 namespace Glueful\Tasks;
 
+use Glueful\Auth\RefreshTokenStore;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
 
@@ -28,15 +29,22 @@ class SessionCleanupTask
         self::$connection = Connection::fromContext($this->context);
     }
 
+    /**
+     * Expire the sessions that have ended. An access token that has run out is not enough: an
+     * idle user refreshes it, and a refresh needs an active session.
+     */
     public function cleanExpiredAccessTokens(): void
     {
         try {
-            $affected = self::$connection->table('auth_sessions')
-                ->where('status', 'active')
-                ->where('expires_at', '<', date('Y-m-d H:i:s'))
-                ->update(['status' => 'expired', 'updated_at' => date('Y-m-d H:i:s')]);
+            $now = date('Y-m-d H:i:s');
+            // Raw because the query builder's UPDATE takes no subquery.
+            $statement = self::$connection->getPDO()->prepare(
+                "UPDATE auth_sessions SET status = 'expired', updated_at = ?"
+                . " WHERE status = 'active' AND expires_at < ? AND " . RefreshTokenStore::SESSION_HAS_NO_LIVE_TOKEN
+            );
+            $statement->execute([$now, $now, $now]);
 
-            $this->stats['expired_access'] = $affected;
+            $this->stats['expired_access'] = $statement->rowCount();
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Failed to clean expired access tokens: " . $e->getMessage();
         }

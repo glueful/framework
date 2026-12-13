@@ -151,7 +151,7 @@ Implementation requirement:
 - Refresh-token cleanup:
   - delete `consumed|expired|revoked` rows older than 30 days.
 - Session cleanup:
-  - mark expired sessions (`expires_at < now`) as `expired`.
+  - mark ended sessions as `expired`: `expires_at < now` (the access token's expiry) and no active, unexpired refresh token left.
   - delete hard-revoked/expired sessions older than retention window (for example, 30-90 days).
 - Schedule:
   - run every hour by default.

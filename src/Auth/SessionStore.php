@@ -375,6 +375,7 @@ class SessionStore implements SessionStoreInterface
                 ->select(['*'])
                 ->where('expires_at', '<', $now)
                 ->where(['status' => 'active'])
+                ->whereRaw(RefreshTokenStore::SESSION_HAS_NO_LIVE_TOKEN, [$now])
                 ->get();
             if ($expiredSessions !== []) {
                 $ids = array_column($expiredSessions, 'uuid');

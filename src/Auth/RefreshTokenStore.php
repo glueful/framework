@@ -19,6 +19,18 @@ use PDO;
  */
 class RefreshTokenStore
 {
+    /**
+     * SQL condition on an `auth_sessions` row: no refresh token can continue the session.
+     * Takes one binding, the current time. `auth_sessions.expires_at` is the access token's
+     * expiry, so a session past it has ended only when this holds too. A session that never
+     * had a refresh token (a provider that issues none) always satisfies it.
+     */
+    public const SESSION_HAS_NO_LIVE_TOKEN = 'NOT EXISTS ('
+        . 'SELECT 1 FROM auth_refresh_tokens'
+        . ' WHERE auth_refresh_tokens.session_uuid = auth_sessions.uuid'
+        . " AND auth_refresh_tokens.status = 'active'"
+        . ' AND auth_refresh_tokens.expires_at > ?)';
+
     private Connection $db;
 
     public function __construct(

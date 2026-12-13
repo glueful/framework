@@ -39,7 +39,10 @@ interface SessionStoreInterface
     /** Revoke all sessions for a user */
     public function revokeAllForUser(string $userUuid): bool;
 
-    /** Cleanup expired sessions */
+    /**
+     * Expire the active sessions that have ended: the access token has run out and no active,
+     * unexpired refresh token can continue them. Returns how many.
+     */
     public function cleanupExpired(): int;
 
     /**

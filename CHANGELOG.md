@@ -8,6 +8,16 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+
+- **Idle users are no longer signed out by the nightly session cleanup.** `auth_sessions.expires_at` is the access token's expiry, and the `session_cleaner` job expired every session past it. A refresh needs an active session, so anyone whose access token had run out when the job ran (midnight by default) had to sign in again, with days left on the refresh token. `SessionCleanupTask` and `SessionStore::cleanupExpired()` now expire a session only when its access token has run out and it has no active, unexpired refresh token. Sessions that never had a refresh token still end with their own expiry. Sessions an earlier cleanup already expired stay expired.
+- **An expired access token is answered with `TOKEN_EXPIRED`.** `AuthMiddleware` answered it like a forged one, `401` `UNAUTHORIZED` `Invalid credentials`, so a client that refreshes on `TOKEN_EXPIRED` never did. A token this application signed whose only fault is its expiry now gets `401` with `error_code` `TOKEN_EXPIRED`, the message `Access token expired` and `refresh_available: true`; `HttpAuthFailureEvent` carries the reason `token_expired`. Forged, malformed and not-yet-valid tokens stay `UNAUTHORIZED`, and neither kind costs a database or cache read. `refresh_available` says a refresh is worth trying, not that it will succeed: a revoked session is refused by the refresh endpoint. `JWTService::hasOnlyExpired()` is the new check.
+
+### Upgrade Notes
+
+- **Clients matching on `UNAUTHORIZED` or `Invalid credentials` for an expired access token** should read `TOKEN_EXPIRED`; the status is still `401`.
+- **Idle sessions stay `active` in `auth_sessions` until their last refresh token runs out**, where the cleanup used to mark them `expired` overnight. A query counting `status = 'active'` rows counts them too; add `expires_at > now` for sessions with a current access token.
+
 ## [1.109.0] - 2026-12-11 — Azmidi
 
 Typed requests and `?fields=` answer the way clients are told they will: bad bodies are `400`s, bad values `422`s with one wording, field-selection errors in the standard envelope and refused before the handler, and every error carries a code, a UTC timestamp and the request's id.
