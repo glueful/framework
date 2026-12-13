@@ -10,6 +10,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Security
 
+- **An empty `APP_KEY` no longer signs links.** With `APP_KEY=` in `.env`, as a new application has it until it runs `generate:key`, and no `uploads.signed_urls.secret`, `SignedUrl` used the empty text as its secret, so anyone could make a valid link to any private blob whose uuid they knew. An empty secret now counts as none: `SIGNED_URL_SECRET` and `APP_KEY` of the environment are tried, then making a link fails with the existing `RuntimeException`, and no link is accepted.
 - **Every password login passes the two-factor gate.** `POST /auth/login` treats a body with a password and no `provider` as a password login, whatever other fields it has. `AuthenticationService::authenticate()` returns `null` for a password login of an account with two-factor on, since it has no challenge to answer with; `LoginOrchestrator::login()` does. A `provider`, `token` or `api_key` that is not a string is a `401` (some were a `500`).
 - **`TRUSTED_PROXIES` applies to every request.** It was applied only by the container's `Request` factory, which does not run when the entry script builds the request, so behind a proxy `getClientIp()` returned the proxy's address, for rate limits, IP allow-lists, sessions and logs alike. It is now applied at boot (`Glueful\Http\TrustedProxies`). With nothing configured, proxies the application sets with `Request::setTrustedProxies()` are left alone.
 - **A used refresh token that comes back ends its session.** It was refused, but the session went on. Coming back more than 30 seconds after its rotation (`RefreshTokenStore::REPLAY_GRACE_SECONDS`), it now revokes the session and its tokens, and the session's access token stops working; the log has the reason `replayed`. Within those seconds it is refused and nothing else changes, so two refreshes at the same moment no longer revoke the session. A token that was never issued changes nothing.
@@ -29,6 +30,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Upgrade Notes
 
+- **Set `APP_KEY`** (`generate:key`) if it is empty. Until then uploads of private files answer with an unsigned link, and `POST /blobs/{uuid}/signed-url` fails.
 - **Behind a proxy, check `TRUSTED_PROXIES`.** It now takes effect. The listed proxies must set or remove `X-Forwarded-For`, `-Host`, `-Port`, `-Proto` and `-Prefix` themselves, since all five are read from them. Set it also when the proxy runs on the same machine (`127.0.0.1`, `::1`); without it, every client still has the proxy's address.
 - **Code that logs users in with `AuthenticationService::authenticate()`** should use `LoginOrchestrator::login()`: accounts with two-factor on now get `null`.
 - **Clients must store the new refresh token from every refresh** and drop the old one. One that keeps using an old token was refused before; now its session ends too.

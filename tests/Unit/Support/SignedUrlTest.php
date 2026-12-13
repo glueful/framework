@@ -27,6 +27,28 @@ final class SignedUrlTest extends TestCase
         $this->assertStringStartsWith($baseUrl, $url);
     }
 
+    public function testAnEmptySecretIsNoSecret(): void
+    {
+        $before = [];
+        foreach (['SIGNED_URL_SECRET', 'APP_KEY'] as $name) {
+            $before[$name] = [$_ENV[$name] ?? null, getenv($name)];
+            unset($_ENV[$name]);
+            putenv($name);
+        }
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            new SignedUrl('');
+        } finally {
+            foreach ($before as $name => [$inEnv, $inProcess]) {
+                if ($inEnv !== null) {
+                    $_ENV[$name] = $inEnv;
+                }
+                putenv($inProcess === false ? $name : "{$name}={$inProcess}");
+            }
+        }
+    }
+
     public function testValidateAcceptsValidSignedUrl(): void
     {
         $baseUrl = 'https://example.com/blobs/abc123';
