@@ -30,7 +30,7 @@ final class IdentityResolver
      */
     public function resolve(UserIdentity $identity): ?UserIdentity
     {
-        if (!$this->statusAllowsLogin($identity->status())) {
+        if (!$this->allowsLogin($identity)) {
             return null;
         }
 
@@ -44,11 +44,15 @@ final class IdentityResolver
     }
 
     /**
+     * Whether the account's status lets it sign in, or stay signed in.
+     *
      * null = "store has no opinion" = allowed; otherwise the status must be in the allow-list.
      * Allow-list (never deny-list) keeps it fail-closed.
      */
-    private function statusAllowsLogin(?string $status): bool
+    public function allowsLogin(UserIdentity $identity): bool
     {
+        $status = $identity->status();
+
         return $status === null || in_array($status, $this->allowedStatuses, true);
     }
 

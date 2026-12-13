@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Glueful\Container\Providers;
 
 use Glueful\Container\Definition\{DefinitionInterface, FactoryDefinition};
+use Glueful\Http\TrustedProxies;
 use Symfony\Component\HttpFoundation\Request;
 
 final class RequestProvider extends BaseServiceProvider
@@ -20,7 +21,7 @@ final class RequestProvider extends BaseServiceProvider
         $defs[Request::class] = new FactoryDefinition(
             Request::class,
             function (): Request {
-                $this->configureTrustedProxies();
+                TrustedProxies::apply($this->context);
                 return Request::createFromGlobals();
             }
         );
@@ -45,48 +46,5 @@ final class RequestProvider extends BaseServiceProvider
         $this->tag(Request::class, 'http.request');
 
         return $defs;
-    }
-
-    private function configureTrustedProxies(): void
-    {
-        $trustedProxies = $this->trustedProxiesFromConfig();
-        if ($trustedProxies === []) {
-            Request::setTrustedProxies([], $this->trustedHeaderSet());
-            return;
-        }
-
-        Request::setTrustedProxies($trustedProxies, $this->trustedHeaderSet());
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function trustedProxiesFromConfig(): array
-    {
-        $configured = config($this->context, 'security.trusted_proxies', []);
-        if (is_string($configured)) {
-            $configured = explode(',', $configured);
-        }
-
-        if (!is_array($configured)) {
-            return [];
-        }
-
-        return array_values(array_filter(
-            array_map(static fn(mixed $proxy): string => trim((string) $proxy), $configured),
-            static fn(string $proxy): bool => $proxy !== ''
-        ));
-    }
-
-    /**
-     * @return int<0, 63> Bitmask of Request::HEADER_* constants
-     */
-    private function trustedHeaderSet(): int
-    {
-        return Request::HEADER_X_FORWARDED_FOR
-            | Request::HEADER_X_FORWARDED_HOST
-            | Request::HEADER_X_FORWARDED_PORT
-            | Request::HEADER_X_FORWARDED_PROTO
-            | Request::HEADER_X_FORWARDED_PREFIX;
     }
 }

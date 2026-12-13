@@ -31,6 +31,12 @@ class RefreshTokenStore
         . " AND auth_refresh_tokens.status = 'active'"
         . ' AND auth_refresh_tokens.expires_at > ?)';
 
+    /**
+     * How long after its rotation a used token is taken for a second refresh by the same client
+     * (two tabs, a retried request) and not for a replay. It is refused either way.
+     */
+    public const REPLAY_GRACE_SECONDS = 30;
+
     private Connection $db;
 
     public function __construct(
@@ -115,9 +121,46 @@ SQL;
     }
 
     /**
+     * The active session a used token is being replayed against, or null: the token was never
+     * issued, is not a used one, was rotated within the grace period, or its session has ended.
+     *
+     * @return array{session_uuid: string, user_uuid: string}|null
+     */
+    public function findReplayedSession(string $refreshToken): ?array
+    {
+        $stmt = $this->db->getPDO()->prepare(<<<'SQL'
+SELECT rt.session_uuid, rt.user_uuid, rt.status, rt.consumed_at
+FROM auth_refresh_tokens rt
+JOIN auth_sessions s ON s.uuid = rt.session_uuid
+WHERE rt.token_hash = :token_hash
+  AND s.status = 'active'
+LIMIT 1
+SQL);
+        $stmt->execute(['token_hash' => $this->hashToken($refreshToken)]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row === false || !$this->isReplay((string) $row['status'], $row['consumed_at'])) {
+            return null;
+        }
+
+        return ['session_uuid' => (string) $row['session_uuid'], 'user_uuid' => (string) $row['user_uuid']];
+    }
+
+    private function isReplay(string $tokenStatus, ?string $consumedAt): bool
+    {
+        if ($tokenStatus !== 'consumed') {
+            return false;
+        }
+        $consumed = $consumedAt !== null ? strtotime($consumedAt) : false;
+
+        return $consumed === false || time() - $consumed > self::REPLAY_GRACE_SECONDS;
+    }
+
+    /**
      * Rotate an active refresh token in a single transaction.
      *
-     * Returns session context when successful, null otherwise.
+     * Returns session context when successful, null otherwise. With $strictReplay, a used token
+     * past the grace period (or a revoked one) also revokes its session; within it, the caller
+     * lost a race against another refresh of the same token and nothing changes.
      *
      * @return array<string, mixed>|null
      */
@@ -173,7 +216,8 @@ SQL;
             $isExpired = isset($current['expires_at']) && strtotime((string) $current['expires_at']) < time();
 
             if ($refreshStatus !== 'active' || $sessionStatus !== 'active' || $isExpired) {
-                if ($strictReplay && in_array($refreshStatus, ['consumed', 'revoked'], true)) {
+                $isReplay = $this->isReplay($refreshStatus, $current['refresh_consumed_at']);
+                if ($strictReplay && ($isReplay || $refreshStatus === 'revoked')) {
                     $this->revokeSessionScopeTx($pdo, $sessionUuid);
                 }
                 $pdo->commit();

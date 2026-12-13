@@ -12,6 +12,8 @@ use Glueful\Logging\FrameworkLogger;
 
 class RefreshService
 {
+    private readonly IdentityResolver $identityResolver;
+
     /**
      * @param SessionRepository $sessionRepository Deprecated and unused; kept for constructor
      *        backward compatibility. Will be removed in the next major version.
@@ -24,8 +26,10 @@ class RefreshService
         private readonly SessionStateCache $sessionStateCache,
         private readonly SessionStoreInterface $sessionStore,
         private readonly UserProviderInterface $userProvider,
-        private readonly ?ApplicationContext $context = null
+        private readonly ?ApplicationContext $context = null,
+        ?IdentityResolver $identityResolver = null
     ) {
+        $this->identityResolver = $identityResolver ?? new IdentityResolver([]);
     }
 
     /** @return array<string, mixed>|null */
@@ -36,7 +40,13 @@ class RefreshService
 
         $session = $this->refreshTokenRepository->findActiveSessionByToken($refreshToken);
         if ($session === null) {
-            return $this->fail('invalid_refresh_token', $startedAt);
+            $replayed = $this->refreshTokenRepository->findReplayedSession($refreshToken);
+            if ($replayed === null) {
+                return $this->fail('invalid_refresh_token', $startedAt);
+            }
+            // Two parties hold this session's tokens and there is no telling which is the user.
+            $this->endSession($replayed['session_uuid']);
+            return $this->fail('replayed', $startedAt, $replayed['session_uuid'], $replayed['user_uuid']);
         }
 
         $provider = (string) ($session['provider'] ?? 'jwt');
@@ -48,6 +58,16 @@ class RefreshService
         $userUuid = (string) ($session['user_uuid'] ?? '');
         if ($sessionUuid === '' || $userUuid === '') {
             return $this->fail('invalid_session_context', $startedAt, $sessionUuid, $userUuid);
+        }
+
+        // Before the rotation, so a refusal costs the token nothing: an account that is allowed
+        // back keeps its session.
+        $identity = $this->userProvider->findByUuid($userUuid);
+        if ($identity === null) {
+            return $this->fail('user_not_found', $startedAt, $sessionUuid, $userUuid);
+        }
+        if (!$this->identityResolver->allowsLogin($identity)) {
+            return $this->fail('user_disabled', $startedAt, $sessionUuid, $userUuid);
         }
 
         $rotated = null;
@@ -80,7 +100,7 @@ class RefreshService
             ];
             $tokens = $this->providerTokenIssuer->refresh($refreshToken, $provider, $sessionData);
             if ($tokens === null || $tokens === []) {
-                $this->refreshTokenRepository->revokeSessionFamily($sessionUuid);
+                $this->endSession($sessionUuid);
                 return $this->fail('provider_refresh_failed', $startedAt, $sessionUuid, $userUuid);
             }
 
@@ -102,21 +122,14 @@ class RefreshService
         }
 
         if (!is_string($tokens['access_token'] ?? null) || !is_string($tokens['refresh_token'] ?? null)) {
-            $this->refreshTokenRepository->revokeSessionFamily($sessionUuid);
-            $this->sessionStateCache->invalidateSession($sessionUuid);
+            $this->endSession($sessionUuid);
             return $this->fail('session_persist_failed', $startedAt, $sessionUuid, $userUuid);
         }
         /** @var array{access_token: string, refresh_token: string, expires_in?: int} $tokens */
         $persisted = $this->sessionStateCache->persistRotatedSession($sessionUuid, $tokens);
         if ($persisted === false) {
-            $this->refreshTokenRepository->revokeSessionFamily($sessionUuid);
-            $this->sessionStateCache->invalidateSession($sessionUuid);
+            $this->endSession($sessionUuid);
             return $this->fail('session_persist_failed', $startedAt, $sessionUuid, $userUuid);
-        }
-
-        $user = $this->loadUser($userUuid);
-        if ($user === null) {
-            return $this->fail('user_not_found', $startedAt, $sessionUuid, $userUuid);
         }
 
         $this->incrementMetric('auth_refresh_success_total');
@@ -134,7 +147,7 @@ class RefreshService
             'refresh_token' => (string) $tokens['refresh_token'],
             'expires_in' => (int) ($tokens['expires_in'] ?? $accessTtl),
             'token_type' => 'Bearer',
-            'user' => $user,
+            'user' => $this->userPayload($identity),
         ];
     }
 
@@ -152,17 +165,19 @@ class RefreshService
         return null;
     }
 
-    /** @return array<string, mixed>|null */
-    private function loadUser(string $userUuid): ?array
+    /** Revoke the session (and its cached copy, which needs it still active) and its tokens. */
+    private function endSession(string $sessionUuid): void
+    {
+        $this->sessionStateCache->invalidateSession($sessionUuid);
+        $this->refreshTokenRepository->revokeSessionFamily($sessionUuid);
+    }
+
+    /** @return array<string, mixed> */
+    private function userPayload(UserIdentity $identity): array
     {
         // Identity-only (clean break): the refreshed payload carries uuid/email/username, not
         // rich profile (name/given_name/family_name/picture/locale). Profile is a glueful/users
         // concern now; TokenManager::getProfile() and the profile-in-token shape were removed.
-        $identity = $this->userProvider->findByUuid($userUuid);
-        if ($identity === null) {
-            return null;
-        }
-
         return [
             'id' => $identity->uuid(),
             'email' => $identity->email(),

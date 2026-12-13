@@ -8,6 +8,13 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Security
+
+- **Every password login passes the two-factor gate.** `POST /auth/login` treats a body with a password and no `provider` as a password login, whatever other fields it has. `AuthenticationService::authenticate()` returns `null` for a password login of an account with two-factor on, since it has no challenge to answer with; `LoginOrchestrator::login()` does. A `provider`, `token` or `api_key` that is not a string is a `401` (some were a `500`).
+- **`TRUSTED_PROXIES` applies to every request.** It was applied only by the container's `Request` factory, which does not run when the entry script builds the request, so behind a proxy `getClientIp()` returned the proxy's address, for rate limits, IP allow-lists, sessions and logs alike. It is now applied at boot (`Glueful\Http\TrustedProxies`). With nothing configured, proxies the application sets with `Request::setTrustedProxies()` are left alone.
+- **A used refresh token that comes back ends its session.** It was refused, but the session went on. Coming back more than 30 seconds after its rotation (`RefreshTokenStore::REPLAY_GRACE_SECONDS`), it now revokes the session and its tokens, and the session's access token stops working; the log has the reason `replayed`. Within those seconds it is refused and nothing else changes, so two refreshes at the same moment no longer revoke the session. A token that was never issued changes nothing.
+- **An account that may not sign in may not refresh either.** A refresh checks the account's status against `security.auth.allowed_login_statuses`, as a login does (`IdentityResolver::allowsLogin()`). It is refused before the token is rotated, so an account that is allowed back keeps its session.
+
 ### Fixed
 
 - **Idle users are no longer signed out by the nightly session cleanup.** `auth_sessions.expires_at` is the access token's expiry, and the `session_cleaner` job expired every session past it. A refresh needs an active session, so anyone whose access token had run out when the job ran (midnight by default) had to sign in again, with days left on the refresh token. `SessionCleanupTask` and `SessionStore::cleanupExpired()` now expire a session only when its access token has run out and it has no active, unexpired refresh token. Sessions that never had a refresh token still end with their own expiry. Sessions an earlier cleanup already expired stay expired.
@@ -18,6 +25,9 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Upgrade Notes
 
+- **Behind a proxy, check `TRUSTED_PROXIES`.** It now takes effect. The listed proxies must set or remove `X-Forwarded-For`, `-Host`, `-Port`, `-Proto` and `-Prefix` themselves, since all five are read from them. Set it also when the proxy runs on the same machine (`127.0.0.1`, `::1`); without it, every client still has the proxy's address.
+- **Code that logs users in with `AuthenticationService::authenticate()`** should use `LoginOrchestrator::login()`: accounts with two-factor on now get `null`.
+- **Clients must store the new refresh token from every refresh** and drop the old one. One that keeps using an old token was refused before; now its session ends too.
 - **Clients matching on `UNAUTHORIZED` or `Invalid credentials` for an expired access token** should read `TOKEN_EXPIRED`; the status is still `401`.
 - **Idle sessions stay `active` in `auth_sessions` until their last refresh token runs out**, where the cleanup used to mark them `expired` overnight. A query counting `status = 'active'` rows counts them too; add `expires_at > now` for sessions with a current access token.
 - **The first cleanup after upgrading may delete many rows.** It removes the revoked and expired sessions that piled up, once they are past `REVOKED_SESSION_RETENTION_DAYS` (14) and have no refresh-token row left. Raise it, or export the rows, before upgrading if you keep them as sign-in history.

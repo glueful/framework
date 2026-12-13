@@ -10,6 +10,7 @@ use Glueful\Events\Auth\AuthenticationFailedEvent;
 use Glueful\Events\EventService;
 use Glueful\Helpers\CacheHelper;
 use Glueful\Http\RequestContext;
+use Glueful\Auth\Contracts\TwoFactorServiceInterface;
 use Glueful\Auth\Contracts\UserProviderInterface;
 use Glueful\DTOs\{PasswordDTO};
 use Symfony\Component\HttpFoundation\Request;
@@ -132,7 +133,8 @@ class AuthenticationService
                 new SessionStateCache($this->sessionStore),
                 $this->sessionStore,
                 $this->userProvider,
-                $this->context
+                $this->context,
+                $this->identityResolver
             );
         }
     }
@@ -148,6 +150,9 @@ class AuthenticationService
      * Validates credentials and creates user session.
      * Can work with different authentication providers depending on
      * the format of credentials provided.
+     *
+     * A password login of an account with two-factor on returns null: this method has no
+     * challenge to answer with. Log such users in through {@see Session\LoginOrchestrator}.
      *
      * @param array<string, mixed> $credentials User credentials
      * @param string|null $providerName Optional name of the provider to use
@@ -165,6 +170,9 @@ class AuthenticationService
 
             // For token-based providers, convert credentials to a request
             if (isset($credentials['token'])) {
+                if (!is_string($credentials['token'])) {
+                    return null;
+                }
                 $request = new Request();
                 $request->headers->set('Authorization', 'Bearer ' . $credentials['token']);
                 return $this->authManager->authenticateWithProvider($providerName, $request);
@@ -172,24 +180,46 @@ class AuthenticationService
 
             // For API key providers
             if (isset($credentials['api_key'])) {
+                if (!is_string($credentials['api_key'])) {
+                    return null;
+                }
                 $request = new Request();
                 $request->headers->set('X-API-Key', $credentials['api_key']);
                 return $this->authManager->authenticateWithProvider($providerName, $request);
             }
         }
 
-        // Username/password flow — delegated to verifyCredentials() + issueSession()
-        // so callers (e.g. AuthController) can insert a 2FA gate between credential
-        // verification and session issuance. The provider short-circuit above is
-        // untouched; only this branch is split. The credentials/status/password
-        // validation logic is unchanged — it now lives in verifyCredentials().
+        // Username/password flow — verifyCredentials() + issueSession(), with the same
+        // two-factor gate LoginOrchestrator puts between them.
         $userData = $this->verifyCredentials($credentials, $providerName);
         if ($userData === null) {
+            return null;
+        }
+        if ($this->requiresTwoFactor((string) $userData['uuid'])) {
+            FrameworkLogger::for($this->context)->warning(
+                '[Auth] authenticate() refused a password login: the account has two-factor on. '
+                . 'Use LoginOrchestrator::login(), which answers with a challenge.',
+                ['user_uuid' => $userData['uuid']]
+            );
             return null;
         }
 
         $preferredProvider = $providerName ?? ($credentials['provider'] ?? 'jwt');
         return $this->issueSession($userData, $preferredProvider);
+    }
+
+    /** Whether a second factor must be passed before the user gets a session. */
+    private function requiresTwoFactor(string $userUuid): bool
+    {
+        if ($this->context === null || !$this->context->hasContainer()) {
+            return false;
+        }
+        $container = $this->context->getContainer();
+        if (!$container->has(TwoFactorServiceInterface::class)) {
+            return false;
+        }
+
+        return $container->get(TwoFactorServiceInterface::class)->isEnabled($userUuid);
     }
 
     /**

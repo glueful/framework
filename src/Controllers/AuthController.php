@@ -154,17 +154,22 @@ class AuthController
         // Get credentials using the getPostData method from our Helper Request class
         $credentials = RequestHelper::getRequestData($request);
 
-        // Check if a specific provider was requested
-        $providerName = null;
-        if (isset($credentials['provider'])) {
-            $providerName = $credentials['provider'];
+        // Check if a specific provider was requested; an empty one is none
+        $providerName = $credentials['provider'] ?? null;
+        if ($providerName === null || $providerName === '') {
+            $providerName = null;
+            unset($credentials['provider']);
+        } elseif (!is_string($providerName)) {
+            throw new AuthenticationException('Invalid credentials');
         }
 
-        // Route 1 — token / API-key provider login, UNCHANGED. These providers return an
-        // identity array with NO tokens, so the result is shaped directly and never modelled
-        // as a session. Deliberately outside the orchestrator for that reason; it also has no
-        // "verified user, no session yet" state for a second factor to gate.
-        if (isset($credentials['token']) || isset($credentials['api_key'])) {
+        // Route 1 — token / API-key exchange. These providers return an identity array with NO
+        // tokens, so the result is shaped directly and never modelled as a session. Deliberately
+        // outside the orchestrator for that reason; it also has no "verified user, no session
+        // yet" state for a second factor to gate. A body with a password and no provider to
+        // exchange the token with is a password login: it takes route 2 and its gate.
+        $hasExchangeCredential = isset($credentials['token']) || isset($credentials['api_key']);
+        if ($hasExchangeCredential && ($providerName !== null || !isset($credentials['password']))) {
             $result = $this->authService->authenticate($credentials, $providerName);
             if ($result === null) {
                 throw new AuthenticationException('Invalid credentials');
