@@ -537,6 +537,12 @@ class MySQLSqlGenerator implements SqlGeneratorInterface
             return 'NULL';
         }
 
+        // TEXT, BLOB and JSON columns refuse a literal default (error 1101) but take the same
+        // value as an expression (MySQL 8.0.13+, MariaDB 10.2.1+).
+        if (preg_match('/(text|blob|json)$/i', $type) === 1) {
+            return '(' . $this->quoteValue($value) . ')';
+        }
+
         // Handle raw expressions
         if (
             is_string($value) && (stripos($value, 'CURRENT_TIMESTAMP') !== false
