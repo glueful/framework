@@ -28,6 +28,7 @@ use Glueful\Database\ConnectionValidator;
 use Glueful\Database\DevelopmentQueryMonitor;
 use Glueful\Http\RequestId;
 use Glueful\Http\RequestUserContext;
+use Glueful\Http\TrustedProxies;
 use Glueful\Support\FieldSelection\Performance\FieldSelectionMetrics;
 use Glueful\Exceptions\ExceptionHandler;
 use Glueful\Events\QueueContextHolder;
@@ -97,6 +98,7 @@ class Framework
         RequestId::reset();
         DevelopmentQueryMonitor::reset();
         FieldSelectionMetrics::resetShared();
+        TrustedProxies::reset();
     }
 
     /**
@@ -206,6 +208,10 @@ class Framework
         // Log redaction is configured last so extension- and provider-supplied
         // config defaults are already merged into logging.sensitive_paths.
         $this->configureSensitivePathRedaction($context);
+
+        // Before any request is served, and for every one of them: the entry script and worker
+        // loops build requests themselves, so the container's Request factory never runs.
+        TrustedProxies::apply($context);
 
         // Create Application instance
         $application = new Application($context);

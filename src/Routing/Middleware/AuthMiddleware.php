@@ -11,6 +11,7 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Glueful\Auth\ApiKeyAuthenticationProvider;
 use Glueful\Auth\AuthenticationManager;
 use Glueful\Auth\JwtAuthenticationProvider;
+use Glueful\Auth\JWTService;
 use Glueful\Auth\TokenManager;
 use Glueful\Auth\UserIdentity;
 use Psr\Container\ContainerInterface;
@@ -125,6 +126,12 @@ class AuthMiddleware implements RouteMiddleware
                 $user = $this->authenticateRequest($request, $token);
 
                 if ($user === null) {
+                    if ($this->isExpiredAccessToken($token)) {
+                        $this->logAuthFailure('Token expired', $request, $requestId, $token);
+                        $this->dispatchAuthFailureEvent('token_expired', $request, $token);
+                        return $this->tokenExpired(true);
+                    }
+
                     $this->logAuthFailure('Authentication failed', $request, $requestId, $token);
                     $this->dispatchAuthFailureEvent('authentication_failed', $request, $token);
                     return $this->unauthorized('Invalid credentials');
@@ -278,6 +285,24 @@ class AuthMiddleware implements RouteMiddleware
         }
 
         return $user;
+    }
+
+    /**
+     * Whether a refused credential is an access token this application signed that has only run
+     * out, so the client should refresh rather than sign in again. Reads nothing but the token:
+     * whether the session can still be refreshed is for the refresh endpoint to answer.
+     */
+    private function isExpiredAccessToken(string $token): bool
+    {
+        if (!in_array('jwt', $this->providerNames, true)) {
+            return false;
+        }
+
+        try {
+            return JWTService::hasOnlyExpired(trim($token));
+        } catch (\Throwable) {
+            return false; // no usable JWT key: nothing can be vouched for
+        }
     }
 
     /**

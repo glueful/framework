@@ -615,7 +615,7 @@ final class ConnectionResilienceTest extends TestCase
     // --------------------------------------------------------- canonical key
 
     #[Test]
-    public function canonicalKeyUnifiesConstructorAndFallbackCaches(): void
+    public function everyUseOfTheSharedCacheGoesThroughTheCanonicalKey(): void
     {
         $mysql = $this->unconnectedConnection('mysql', [
             'engine' => 'mysql',
@@ -672,13 +672,13 @@ final class ConnectionResilienceTest extends TestCase
             'connections for different schemas must never collapse onto one handle'
         );
 
-        // Source-level pin: the constructor and the lazy fallback must delegate to ONE
-        // establishment helper instead of indexing the static cache independently.
+        // Source-level pin: the constructor opens nothing, and getPDO() delegates to ONE
+        // establishment helper instead of indexing the static cache itself.
         $bodies = $this->methodBodies(Connection::class);
         $owners = array_filter($bodies, static fn(string $body): bool => str_contains($body, 'self::$instances'));
 
         self::assertArrayNotHasKey('__construct', $owners, 'the constructor must not index self::$instances directly');
-        self::assertArrayNotHasKey('getPDO', $owners, 'the lazy fallback must not index self::$instances directly');
+        self::assertArrayNotHasKey('getPDO', $owners, 'getPDO() must not index self::$instances directly');
         // Walks every cached handle and only removes an entry by the (canonical) key it iterated.
         unset($owners['rollBackAbandonedTransactions']);
         foreach ($owners as $name => $body) {
@@ -689,18 +689,12 @@ final class ConnectionResilienceTest extends TestCase
             );
         }
 
-        $shared = array_keys(array_filter(
-            $owners,
-            static fn(string $body, string $name): bool =>
-                str_contains($bodies['__construct'], '$this->' . $name . '(')
-                && str_contains($bodies['getPDO'], '$this->' . $name . '('),
-            ARRAY_FILTER_USE_BOTH
+        $calledFrom = static fn(string $method): array => array_values(array_filter(
+            array_keys($owners),
+            static fn(string $name): bool => str_contains($bodies[$method], '$this->' . $name . '(')
         ));
-        self::assertCount(
-            1,
-            $shared,
-            'the constructor and the lazy fallback must share exactly one establishment helper'
-        );
+        self::assertSame([], $calledFrom('__construct'), 'the constructor must not open a connection');
+        self::assertCount(1, $calledFrom('getPDO'), 'getPDO() must use exactly one establishment helper');
         self::assertStringNotContainsString(
             "=== 'sqlite'",
             $bodies['__construct'],
@@ -709,7 +703,7 @@ final class ConnectionResilienceTest extends TestCase
         self::assertStringNotContainsString(
             "=== 'sqlite'",
             $bodies['getPDO'],
-            'the sharing exclusion must live in the factored predicate, not inline in the fallback'
+            'the sharing exclusion must live in the factored predicate, not inline in getPDO()'
         );
     }
 

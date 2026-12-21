@@ -25,7 +25,8 @@ class SignedUrl
 
     public function __construct(?string $secretKey = null, string $algorithm = 'sha256')
     {
-        $this->secretKey = $secretKey ?? $this->resolveSecretKey();
+        // An empty key is no key: anyone can sign with it. `APP_KEY=` in .env is read as ''.
+        $this->secretKey = $secretKey !== null && $secretKey !== '' ? $secretKey : $this->resolveSecretKey();
         $this->algorithm = $algorithm;
     }
 

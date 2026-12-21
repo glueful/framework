@@ -13,15 +13,15 @@ namespace Glueful\Support;
 final class Version
 {
     /** Current framework version */
-    public const VERSION = '1.109.0';
+    public const VERSION = '1.110.0';
 
 
     /** Release code name */
-    public const NAME = 'Azmidi';
+    public const NAME = 'Baekdu';
 
 
     /** Release date */
-    public const RELEASE_DATE = '2026-12-11';
+    public const RELEASE_DATE = '2026-12-21';
 
     /** Minimum required PHP version */
     public const MIN_PHP_VERSION = '8.3.0';

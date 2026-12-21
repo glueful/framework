@@ -23,6 +23,20 @@ This roadmap tracks high‑level direction for the framework runtime (router, DI
 
 > Milestones released before 1.80.0 are in [docs/archive/ROADMAP-1.0-1.79.md](docs/archive/ROADMAP-1.0-1.79.md).
 
+### 1.110.0 — Baekdu (Released 2026-12-21)
+- **Sign-in and refresh** — every password login passes the two-factor gate; a refresh token replayed after 30 seconds
+  ends its session; accounts that may not sign in may not refresh; a tab that loses a refresh race keeps its cookies
+  (`TOKEN_ALREADY_REFRESHED`); expired access tokens answer `TOKEN_EXPIRED`.
+- **Private files** — storage names no longer appear in uploads, downloads, blob info or resource routes; private
+  uploads answer with a signed link; an empty signing secret is refused.
+- **Trusted proxies** — `TRUSTED_PROXIES` is applied at boot, for every request.
+- **Maintenance jobs** — session cleanup keeps refreshable sessions and deletes old ended ones; cache maintenance
+  removes expired entries only; log cleanup follows the application's retention settings.
+- **Boot and CLI** — a `Connection` opens on its first query, so an application boots without a reachable database;
+  a failed boot exits with 255. The core auth tables can be created on MySQL.
+- Notes: minor; behaviour changes in responses, jobs and exit codes — see the changelog's upgrade notes. No schema
+  changes; run `blobs:variants:prune --all` once after upgrading.
+
 ### 1.109.0 — Azmidi (Released 2026-12-11)
 - **Typed request bodies and values** — unreadable bodies are `400` (`Malformed JSON body.`, `The request body must
   be a JSON object.`); wrong types, `null`s and out-of-range integers are `422` with one wording per problem

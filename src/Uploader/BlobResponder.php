@@ -134,6 +134,12 @@ final class BlobResponder
 
     /**
      * Serve a file with optional Range request support and ETag headers.
+     *
+     * The answer never holds the name the file is stored under, nor a hash of it: a bucket with a
+     * CDN in front serves a file to whoever knows its name, private or not. A download is named
+     * after the blob instead.
+     *
+     * @param array<string, mixed> $blob the blob's row; without it the download has no name of its own
      */
     public function file(
         Request $request,
@@ -142,11 +148,14 @@ final class BlobResponder
         string $mime,
         ?int $fileSize = null,
         ?string $cacheControl = null,
+        array $blob = [],
     ): Response|BinaryFileResponse|StreamedResponse|SymfonyResponse {
         $rangeEnabled = (bool) $this->getConfig('uploads.response.enable_range_requests', true);
         $etagEnabled = (bool) $this->getConfig('uploads.response.enable_etag', true);
         $cacheControl ??= $this->getCacheControl();
 
+        $uuid = (string) ($blob['uuid'] ?? '');
+        $downloadName = self::downloadName($uuid, $path);
         $diskCfg = (array) $this->getConfig("storage.disks.{$disk}", []);
 
         // For local files, use BinaryFileResponse with Range support
@@ -156,10 +165,10 @@ final class BlobResponder
                 $response = new BinaryFileResponse($fullPath);
                 $response->headers->set('Content-Type', $mime);
                 $response->headers->set('Cache-Control', $cacheControl);
-                $this->applyBlobSecurityHeaders($response, $mime, basename($path));
+                $this->applyBlobSecurityHeaders($response, $mime, $downloadName);
 
-                if ($etagEnabled) {
-                    $etag = '"' . md5($fullPath . filemtime($fullPath)) . '"';
+                if ($etagEnabled && $uuid !== '') {
+                    $etag = '"' . md5($uuid . '|' . BlobVersion::of($blob) . '|' . filemtime($fullPath)) . '"';
                     $response->headers->set('ETag', $etag);
 
                     $ifNoneMatch = $request->headers->get('If-None-Match');
@@ -202,11 +211,11 @@ final class BlobResponder
             'Content-Type' => $mime,
             'Cache-Control' => $cacheControl,
             'X-Content-Type-Options' => 'nosniff',
-            'Content-Disposition' => $this->contentDispositionFor($mime, basename($path)),
+            'Content-Disposition' => $this->contentDispositionFor($mime, $downloadName),
         ];
 
-        if ($etagEnabled && $fileSize > 0) {
-            $etag = '"' . md5($path . $fileSize) . '"';
+        if ($etagEnabled && $fileSize > 0 && $uuid !== '') {
+            $etag = '"' . md5($uuid . '|' . BlobVersion::of($blob) . '|' . $fileSize) . '"';
             $headers['ETag'] = $etag;
 
             $ifNoneMatch = $request->headers->get('If-None-Match');
@@ -276,6 +285,15 @@ final class BlobResponder
         }
 
         return $response;
+    }
+
+    /** What a blob's file is called in an answer: its uuid, with the stored file's extension. */
+    public static function downloadName(string $uuid, string $path): string
+    {
+        $extension = pathinfo($path, PATHINFO_EXTENSION);
+        $name = $uuid !== '' ? $uuid : 'download';
+
+        return preg_match('/\A[A-Za-z0-9]{1,16}\z/', $extension) === 1 ? $name . '.' . $extension : $name;
     }
 
     /**

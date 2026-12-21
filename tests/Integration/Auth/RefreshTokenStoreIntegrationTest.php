@@ -97,7 +97,10 @@ final class RefreshTokenStoreIntegrationTest extends TestCase
         $this->assertTrue($this->store->issue('sess_001', 'user_001', $old, 3600));
         $this->assertIsArray($this->store->rotateActiveToken($old, $new, 3600, true));
 
-        // Re-using old token should trigger strict replay revoke behavior.
+        // Re-using the old token after the grace period triggers the strict replay revocation.
+        $this->connection->getPDO()->exec(
+            "UPDATE auth_refresh_tokens SET consumed_at = '2026-01-01 00:00:00' WHERE status = 'consumed'"
+        );
         $this->assertNull($this->store->rotateActiveToken($old, 'another_token', 3600, true));
 
         $sessionStatus = (string) $this->connection->getPDO()

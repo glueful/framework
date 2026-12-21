@@ -123,7 +123,14 @@ final class BlobAccessGate
         $path = $request->getPathInfo();
         $params = $request->query->all();
 
-        return SignedUrl::make($this->context)->validateParams($path, $params);
+        try {
+            $signer = SignedUrl::make($this->context);
+        } catch (\RuntimeException) {
+            // Without a signing secret there are no valid links.
+            return false;
+        }
+
+        return $signer->validateParams($path, $params);
     }
 
     private function getConfig(string $key, mixed $default = null): mixed

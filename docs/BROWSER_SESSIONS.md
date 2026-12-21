@@ -57,7 +57,12 @@ for the access cookie, no domain by default, and the refresh cookie path-scoped 
 ## Refresh and logout
 
 - `POST /auth/session/refresh` — rotates both cookies using the path-scoped refresh cookie.
-  Returns **no tokens**. Same-origin only.
+  Returns **no tokens**. Same-origin only. A refusal is a `401`, of two kinds:
+  - `error_code` `TOKEN_ALREADY_REFRESHED`: another request, usually a second tab, refreshed the
+    same cookie within the last 30 seconds. The session goes on and the cookies are left alone, so
+    wait a moment and retry the original read; the new cookies may already be there. Refresh again
+    only if that is still a `401`.
+  - Any other: the session is over for this browser. Both cookies are expired; sign in again.
 - `POST /auth/session/logout` — revokes the server session and expires both cookies. Cookie-only;
   bearer clients use `POST /auth/logout`. If revocation fails the cookies are still cleared, but
   the response is a `500`, because a live server session after a logout is not a success.

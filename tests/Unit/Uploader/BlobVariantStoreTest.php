@@ -49,6 +49,7 @@ final class BlobVariantStoreTest extends TestCase
             '_variants',
             $options['max'] ?? 32,
             $options['redirect_ttl'] ?? 0,
+            secret: 'the-application-key',
         );
     }
 
@@ -80,7 +81,7 @@ final class BlobVariantStoreTest extends TestCase
         $files = $this->files('uploads');
         self::assertCount(1, $files);
         self::assertMatchesRegularExpression(
-            '~^_variants/blob00000001/' . $version . '/[a-f0-9]{16}\.webp$~',
+            '~^_variants/blob00000001/' . $version . '/[a-f0-9]{32}\.webp$~',
             $files[0],
         );
     }
@@ -214,7 +215,7 @@ final class BlobVariantStoreTest extends TestCase
         self::assertNotNull($url);
         self::assertMatchesRegularExpression(
             '~^https://bucket\.example/_variants/blob00000001/' . BlobVersion::of($this->blob('cloud'))
-                . '/[a-f0-9]{16}\.webp\?expires=300$~',
+                . '/[a-f0-9]{32}\.webp\?expires=300$~',
             $url,
         );
     }

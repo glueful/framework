@@ -75,7 +75,8 @@ final class FileUploader
      * @param array<string, mixed> $getParams Request parameters (must include user_id; an optional
      *        `key` names the file field, required when several files are present)
      * @param mixed $fileParams $_FILES-like array, Symfony UploadedFile, or a keyed set of files
-     * @return array<string, mixed> Upload result with uuid and url, or error
+     * @return array<string, mixed> Upload result with uuid and url, or error. The url is the file's
+     *         storage address, which is not for clients when the blob is private (see uploadMedia()).
      */
     public function handleUpload(string $token, array $getParams, mixed $fileParams): array
     {
@@ -110,6 +111,10 @@ final class FileUploader
      *   - thumbnail_height: int (default: 400)
      *   - thumbnail_quality: int (default: 80)
      *   - save_to_blobs: bool (default: true)
+     * The result is for the server: `url`, `thumb_url`, `filename` and `path` hold the name the file
+     * is stored under. Where the disk has a public address, whoever knows that name can fetch the
+     * file for ever, so do not send them to a client for a private blob. UploadController does not.
+     *
      * @return array<string, mixed> Upload result with media metadata
      * @throws UploadException|ValidationException
      */

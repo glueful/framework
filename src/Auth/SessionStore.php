@@ -140,13 +140,15 @@ class SessionStore implements SessionStoreInterface
     public function updateTokens(string $sessionUuid, array $tokens): bool
     {
         try {
-            if ($this->useTransactions) {
-                $this->db->getPDO()->beginTransaction();
-            }
-
+            // Read before the transaction: on SQLite one that has read cannot wait for another
+            // request's write, its own fails at once. The update below checks the status again.
             $existing = $this->getBySessionUuid($sessionUuid);
             if ($existing === null) {
-                throw new \RuntimeException('Session not found');
+                return false;
+            }
+
+            if ($this->useTransactions) {
+                $this->db->getPDO()->beginTransaction();
             }
 
             $remember = (bool)($existing['remember_me'] ?? false);
@@ -182,7 +184,7 @@ class SessionStore implements SessionStoreInterface
 
             return true;
         } catch (\Throwable $e) {
-            if ($this->useTransactions) {
+            if ($this->useTransactions && $this->db->getPDO()->inTransaction()) {
                 $this->db->getPDO()->rollBack();
             }
             return false;
@@ -375,6 +377,7 @@ class SessionStore implements SessionStoreInterface
                 ->select(['*'])
                 ->where('expires_at', '<', $now)
                 ->where(['status' => 'active'])
+                ->whereRaw(RefreshTokenStore::SESSION_HAS_NO_LIVE_TOKEN, [$now])
                 ->get();
             if ($expiredSessions !== []) {
                 $ids = array_column($expiredSessions, 'uuid');

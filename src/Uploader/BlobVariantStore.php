@@ -37,6 +37,8 @@ final class BlobVariantStore
         private readonly int $maxPerVersion = 32,
         private readonly int $redirectTtl = 0,
         private readonly ?LoggerInterface $logger = null,
+        #[\SensitiveParameter]
+        private readonly string $secret = '',
     ) {
     }
 
@@ -55,7 +57,21 @@ final class BlobVariantStore
             (int) config($context, 'uploads.image_processing.max_stored_variants', 32),
             max(0, (int) config($context, 'uploads.image_processing.variant_redirect_ttl', 0)),
             $logger instanceof LoggerInterface ? $logger : null,
+            self::secretFrom($context),
         );
+    }
+
+    /** The application's key, or the secret of its signed URLs when it has no key. */
+    private static function secretFrom(ApplicationContext $context): string
+    {
+        foreach (['app.key', 'uploads.signed_urls.secret'] as $name) {
+            $secret = config($context, $name);
+            if (is_string($secret) && $secret !== '') {
+                return $secret;
+            }
+        }
+
+        return '';
     }
 
     /**
@@ -154,7 +170,7 @@ final class BlobVariantStore
 
     /**
      * Store a copy. False when it was not stored: the version already holds the most copies it may,
-     * or the disk refused the write.
+     * the disk refused the write, or the blob is private and there is no secret to name the copy with.
      *
      * @param array<string, mixed> $blob
      * @param array<string, mixed> $resize
@@ -162,7 +178,7 @@ final class BlobVariantStore
     public function put(array $blob, array $resize, string $mime, string $data): bool
     {
         $path = $this->path($blob, $resize, $mime);
-        if ($path === null) {
+        if ($path === null || ($this->secret === '' && ($blob['visibility'] ?? 'private') !== 'public')) {
             return false;
         }
         $diskName = $this->diskFor($blob);
@@ -282,9 +298,16 @@ final class BlobVariantStore
         if (!self::safeSegment($uuid) || $ext === null) {
             return null;
         }
-        $settings = substr(sha1((string) json_encode(self::normalize($resize))), 0, 16);
+        $version = BlobVersion::of($blob);
+        // Keyed, because a bucket with a CDN in front serves a copy of a private image to whoever
+        // knows its name, and the rest of the name is in the image's links or can be guessed.
+        $settings = substr(hash_hmac(
+            'sha256',
+            'blob-variant|' . $uuid . '|' . $version . '|' . json_encode(self::normalize($resize)),
+            $this->secret,
+        ), 0, 32);
 
-        return $this->prefix . '/' . $uuid . '/' . BlobVersion::of($blob) . '/' . $settings . '.' . $ext;
+        return $this->prefix . '/' . $uuid . '/' . $version . '/' . $settings . '.' . $ext;
     }
 
     private function removeOtherVersions(

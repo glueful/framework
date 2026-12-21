@@ -48,9 +48,24 @@ class ExceptionHandler
      */
     public static function register(): void
     {
-        set_exception_handler([self::class, 'handleException']);
+        set_exception_handler([self::class, 'handleUncaught']);
         set_error_handler([self::class, 'handleError']);
         register_shutdown_function([self::class, 'handleShutdown']);
+    }
+
+    /**
+     * PHP's own entry point for an uncaught exception: answer it, then fail the command.
+     *
+     * PHP exits with 0 once an exception handler has returned, so a script or Composer could not tell that
+     * `php glueful ...` never started. 255 is what PHP itself uses for an uncaught exception.
+     */
+    public static function handleUncaught(\Throwable $exception): void
+    {
+        self::handleException($exception);
+
+        if (!self::$testMode && in_array(PHP_SAPI, ['cli', 'phpdbg'], true)) {
+            exit(255);
+        }
     }
 
     /**

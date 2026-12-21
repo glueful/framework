@@ -112,6 +112,32 @@ class JWTService
      */
     public static function decode(string $token): ?array
     {
+        $payload = self::signedPayload($token);
+
+        return $payload !== null && self::hasStarted($payload) && !self::hasEnded($payload) ? $payload : null;
+    }
+
+    /**
+     * Whether expiry is the only thing wrong with a token: this application signed it, it was
+     * valid, and its `exp` has passed. A forged or malformed token is not "expired".
+     */
+    public static function hasOnlyExpired(string $token): bool
+    {
+        $payload = self::signedPayload($token);
+
+        return $payload !== null
+            && self::isNumericDate($payload['exp'] ?? null)
+            && self::hasStarted($payload)
+            && self::hasEnded($payload);
+    }
+
+    /**
+     * The token's claims when its signature verifies, whatever its dates say, else null.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function signedPayload(string $token): ?array
+    {
         $key = self::initialize();
 
         // Revocation is enforced via DB-backed checks outside this class
@@ -148,32 +174,38 @@ class JWTService
 
         // Decode payload
         $payload = json_decode(self::base64UrlDecode($payloadEncoded), true);
-        if (!is_array($payload)) {
-            return null;
+
+        return is_array($payload) ? $payload : null;
+    }
+
+    /**
+     * `exp` is required: a token without a usable one counts as ended.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private static function hasEnded(array $payload): bool
+    {
+        return !self::isNumericDate($payload['exp'] ?? null) || (int) $payload['exp'] <= time();
+    }
+
+    /**
+     * `nbf` and `iat` are optional, but must be dates that have been reached when present.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private static function hasStarted(array $payload): bool
+    {
+        $latest = time() + self::CLOCK_SKEW_SECONDS;
+        foreach (['nbf', 'iat'] as $claim) {
+            if (
+                isset($payload[$claim])
+                && (!self::isNumericDate($payload[$claim]) || (int) $payload[$claim] > $latest)
+            ) {
+                return false;
+            }
         }
 
-        $now = time();
-
-        // Verify required expiration and optional temporal bounds.
-        if (!self::isNumericDate($payload['exp'] ?? null) || (int) $payload['exp'] <= $now) {
-            return null;
-        }
-
-        if (
-            isset($payload['nbf'])
-            && (!self::isNumericDate($payload['nbf']) || (int) $payload['nbf'] > $now + self::CLOCK_SKEW_SECONDS)
-        ) {
-            return null;
-        }
-
-        if (
-            isset($payload['iat'])
-            && (!self::isNumericDate($payload['iat']) || (int) $payload['iat'] > $now + self::CLOCK_SKEW_SECONDS)
-        ) {
-            return null;
-        }
-
-        return $payload;
+        return true;
     }
 
     /**

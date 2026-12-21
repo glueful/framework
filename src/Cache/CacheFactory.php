@@ -222,8 +222,9 @@ class CacheFactory
      * `<base>/storage/cache`. Only without an application context does it fall back to the
      * framework's own folder — under vendor/, which the web server often cannot write.
      */
-    private static function fileCachePath(?ApplicationContext $context): string
+    public static function fileCachePath(?ApplicationContext $context = null): string
     {
+        $context ??= self::$defaultContext;
         $configured = self::getConfig($context, 'cache.stores.file.path');
         if (is_string($configured) && $configured !== '') {
             return rtrim($configured, '/') . '/';

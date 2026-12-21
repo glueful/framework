@@ -12,8 +12,9 @@ use Glueful\Http\Contracts\ResponseData;
  *
  * The `data` for this endpoint is a PASS-THROUGH of the blob row returned by
  * {@see \Glueful\Repository\BlobRepository::findByUuidWithDeleteFilter()} — an
- * arbitrary set of columns in DB-declared order — with its `url` rewritten to a
- * public URL and an OPTIONAL `native_url` appended only when a native object-store
+ * arbitrary set of columns in DB-declared order — with its `url` rewritten to the
+ * public URL, or to the blob's own route when it is private, and an OPTIONAL `native_url` appended
+ * only when a native object-store
  * URL was minted. A fixed-property DTO cannot reproduce an arbitrary row
  * byte-identically, so this DTO uses the serializer's `toArray()` escape hatch
  * ({@see \Glueful\Serialization\ResponseDataSerializer}) to emit the blob array

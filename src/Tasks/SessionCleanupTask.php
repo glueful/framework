@@ -2,6 +2,7 @@
 
 namespace Glueful\Tasks;
 
+use Glueful\Auth\RefreshTokenStore;
 use Glueful\Bootstrap\ApplicationContext;
 use Glueful\Database\Connection;
 
@@ -28,15 +29,22 @@ class SessionCleanupTask
         self::$connection = Connection::fromContext($this->context);
     }
 
+    /**
+     * Expire the sessions that have ended. An access token that has run out is not enough: an
+     * idle user refreshes it, and a refresh needs an active session.
+     */
     public function cleanExpiredAccessTokens(): void
     {
         try {
-            $affected = self::$connection->table('auth_sessions')
-                ->where('status', 'active')
-                ->where('expires_at', '<', date('Y-m-d H:i:s'))
-                ->update(['status' => 'expired', 'updated_at' => date('Y-m-d H:i:s')]);
+            $now = date('Y-m-d H:i:s');
+            // Raw because the query builder's UPDATE takes no subquery.
+            $statement = self::$connection->getPDO()->prepare(
+                "UPDATE auth_sessions SET status = 'expired', updated_at = ?"
+                . " WHERE status = 'active' AND expires_at < ? AND " . RefreshTokenStore::SESSION_HAS_NO_LIVE_TOKEN
+            );
+            $statement->execute([$now, $now, $now]);
 
-            $this->stats['expired_access'] = $affected;
+            $this->stats['expired_access'] = $statement->rowCount();
         } catch (\Exception $e) {
             $this->stats['errors'][] = "Failed to clean expired access tokens: " . $e->getMessage();
         }
@@ -77,6 +85,11 @@ class SessionCleanupTask
         }
     }
 
+    /**
+     * Delete revoked and expired sessions past their retention. A session stays until the last
+     * refresh-token row kept for it is gone: those rows have a retention of their own and
+     * reference the session, so one of them would fail the delete for every session.
+     */
     public function cleanOldRevokedSessions(): void
     {
         try {
@@ -87,14 +100,16 @@ class SessionCleanupTask
                 throw new \RuntimeException("Invalid retention window: {$retentionDays} days");
             }
             $cutoffDate = date('Y-m-d H:i:s', $cutoffTimestamp);
-            $affected = self::$connection->table('auth_sessions')
-                ->where('status', 'revoked')
-                ->where('updated_at', '<', $cutoffDate)
-                ->delete();
+            $statement = self::$connection->getPDO()->prepare(
+                "DELETE FROM auth_sessions WHERE status IN ('revoked', 'expired') AND updated_at < ?"
+                . ' AND NOT EXISTS (SELECT 1 FROM auth_refresh_tokens'
+                . ' WHERE auth_refresh_tokens.session_uuid = auth_sessions.uuid)'
+            );
+            $statement->execute([$cutoffDate]);
 
-            $this->stats['old_revoked'] = $affected;
+            $this->stats['old_revoked'] = $statement->rowCount();
         } catch (\Exception $e) {
-            $this->stats['errors'][] = "Failed to clean old revoked sessions: " . $e->getMessage();
+            $this->stats['errors'][] = "Failed to clean old ended sessions: " . $e->getMessage();
         }
     }
 
@@ -103,9 +118,9 @@ class SessionCleanupTask
         $timestamp = date('Y-m-d H:i:s');
         $message = sprintf(
             "[%s] Session cleanup completed:\n" .
-            "- Expired access tokens removed: %d\n" .
-            "- Expired refresh tokens removed: %d\n" .
-            "- Old revoked sessions removed: %d\n" .
+            "- Ended sessions expired: %d\n" .
+            "- Expired refresh tokens: %d\n" .
+            "- Old ended sessions removed: %d\n" .
             "- Old refresh token rows removed: %d\n",
             $timestamp,
             $this->stats['expired_access'],
@@ -132,8 +147,8 @@ class SessionCleanupTask
     {
         $this->cleanExpiredAccessTokens();
         $this->cleanExpiredRefreshTokens();
+        $this->cleanOldRefreshTokenRows(); // first: sessions wait for their refresh-token rows
         $this->cleanOldRevokedSessions();
-        $this->cleanOldRefreshTokenRows();
         $this->logResults();
     }
 

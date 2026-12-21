@@ -22,6 +22,17 @@ class RefreshTokenRepository
         return $this->store->rotateActiveToken($oldRefreshToken, $newRefreshToken, $ttlSeconds, true);
     }
 
+    /** @return array{session_uuid: string, user_uuid: string}|null */
+    public function findReplayedSession(string $refreshToken): ?array
+    {
+        return $this->store->findReplayedSession($refreshToken);
+    }
+
+    public function wasJustRotated(string $refreshToken): bool
+    {
+        return $this->store->wasJustRotated($refreshToken);
+    }
+
     public function revokeSessionFamily(string $sessionUuid): void
     {
         $this->store->revokeSessionScope($sessionUuid);
