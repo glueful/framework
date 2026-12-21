@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [1.110.0] - 2026-12-21 — Baekdu
+
+Sessions, sign-in and private files. Every password login passes the two-factor gate, a replayed refresh token ends its session, and private uploads no longer give away where they are stored. Idle users stay signed in overnight, the nightly maintenance jobs delete only what they should, and an application boots without a reachable database. Read the upgrade notes: private-upload responses, `TRUSTED_PROXIES`, `cache:maintenance` and the exit code of a failed boot behave differently. No schema changes.
+
 ### Security
 
 - **An empty `APP_KEY` no longer signs links.** With `APP_KEY=` in `.env`, as a new application has it until it runs `generate:key`, and no `uploads.signed_urls.secret`, `SignedUrl` used the empty text as its secret, so anyone could make a valid link to any private blob whose uuid they knew. An empty secret now counts as none: `SIGNED_URL_SECRET` and `APP_KEY` of the environment are tried, then making a link fails with the existing `RuntimeException`, and no link is accepted.
