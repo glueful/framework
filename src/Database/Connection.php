@@ -120,6 +120,18 @@ class Connection implements DatabaseInterface
      * @var array<string, mixed> Database configuration
      */
     protected array $config;
+
+    /**
+     * @var array<string, mixed> The settings given to the constructor; they win over the configuration
+     */
+    private array $givenConfig;
+
+    /**
+     * @var bool Whether this connection has opened its database once. Until then it follows the
+     *           configuration; afterwards it keeps to the database it opened, also on a reconnect.
+     */
+    private bool $settled = false;
+
     private ?ApplicationContext $context;
 
     /**
@@ -153,20 +165,15 @@ class Connection implements DatabaseInterface
     private ?RetryBudget $activeRetryBudget = null;
 
     /**
-     * Initialize database connection with optional pooling
+     * Prepare a database connection, pooled or not.
      *
-     * Creates or reuses database connections based on engine type.
-     * Supports both legacy connection reuse and modern connection pooling.
-     * Automatically resolves appropriate driver and schema manager.
-     *
-     * Connection lifecycle:
-     * 1. Check if pooling is enabled
-     * 2. Use connection pool if available
-     * 3. Fall back to legacy connection reuse
-     * 4. Initialize driver and schema manager
+     * Nothing is opened here: getPDO() opens the database, or adopts a handle the process
+     * already has, when the first query needs it. Services hold a Connection from the moment
+     * the application boots, and an application must be able to boot, to be set up for
+     * example, without a database it can reach.
      *
      * @param  array<string, mixed> $config Optional configuration override
-     * @throws \Glueful\Http\Exceptions\Domain\DatabaseException On connection failure or invalid configuration
+     * @throws \Glueful\Http\Exceptions\Domain\BusinessLogicException For an unsupported engine
      */
     public function __construct(array $config = [], ?ApplicationContext $context = null)
     {
@@ -174,6 +181,7 @@ class Connection implements DatabaseInterface
         self::$live ??= new \WeakMap();
         self::$live[$this] = true;
         $this->resilienceLogger = new QueryLogger(null, $this->context);
+        $this->givenConfig = $config;
         $this->config = array_merge($this->loadConfig(), $config);
         // Fallback to env() when config is not available (e.g., during CLI bootstrap)
         $this->engine = $this->config['engine']
@@ -189,15 +197,7 @@ class Connection implements DatabaseInterface
 
         $this->driver = $this->resolveDriver($this->engine);
 
-        // Initialize PDO connection only if pooling is disabled. Adoption of the
-        // process-global handle (and the exclusions from it) lives in one place —
-        // see sharesStaticHandle() — so this path and the lazy getPDO() fallback
-        // can never drift apart.
-        if ($poolingEnabled === false) {
-            $this->pdo = $this->openOrAdoptSharedPdo();
-        }
-
-        // Note: Schema manager is initialized lazily when first accessed
+        // Note: the PDO handle and the schema manager are initialized lazily when first accessed
     }
 
     /**
@@ -226,8 +226,8 @@ class Connection implements DatabaseInterface
      * pooling-off behaviour exactly as before.
      *
      * An excluded connection bypasses the cache READ **and** the cache WRITE: it always
-     * opens a fresh backend and never publishes it — at construction time, on the lazy
-     * fallback, and after an invalidation.
+     * opens a fresh backend and never publishes it — on the first query and after an
+     * invalidation.
      */
     private function sharesStaticHandle(): bool
     {
@@ -238,8 +238,8 @@ class Connection implements DatabaseInterface
      * Canonical key for the process-global handle cache: this connection's FULL
      * identity (engine|dsn|user|schema, never the password).
      *
-     * The constructor, the lazy getPDO() fallback and invalidate() all key off this
-     * one method, so they cannot disagree about which cached handle is "ours".
+     * getPDO(), currentPdo() and invalidate() all key off this one method, so they
+     * cannot disagree about which cached handle is "ours".
      */
     private function connectionKey(): string
     {
@@ -270,11 +270,28 @@ class Connection implements DatabaseInterface
      */
     private function openOrAdoptSharedPdo(): PDO
     {
-        if (!$this->sharesStaticHandle()) {
-            return $this->createPDOConnection($this->engine);
-        }
+        $this->followConfiguration();
 
-        return self::$instances[$this->connectionKey()] ??= $this->createPDOConnection($this->engine);
+        $pdo = $this->sharesStaticHandle()
+            ? self::$instances[$this->connectionKey()] ??= $this->createPDOConnection($this->engine)
+            : $this->createPDOConnection($this->engine);
+        $this->settled = true;
+
+        return $pdo;
+    }
+
+    /**
+     * Take the configuration as it is now, while no database has been opened.
+     *
+     * An installer writes the database settings after the application booted, so the
+     * configuration this connection was constructed with may hold a sample's values. The
+     * engine stays: the driver and the schema builder were made for it.
+     */
+    private function followConfiguration(): void
+    {
+        if (!$this->settled) {
+            $this->config = array_merge($this->loadConfig(), $this->givenConfig);
+        }
     }
 
     /**
@@ -488,9 +505,9 @@ class Connection implements DatabaseInterface
             return $pdo;
         }
 
-        // Lazy (re)establishment: the constructor skipped it (pooling was enabled at
-        // build time) or invalidate() dropped a dead handle. Same identity rules as
-        // the constructor — an excluded connection opens a private backend here too.
+        // The first query, or the first one after invalidate() dropped a dead handle.
+        // Adoption of the process-global handle, and the exclusions from it, live in one
+        // place: see sharesStaticHandle().
         if (!isset($this->pdo)) {
             $this->pdo = $this->openOrAdoptSharedPdo();
         }
@@ -504,6 +521,8 @@ class Connection implements DatabaseInterface
      */
     public function newPdo(): PDO
     {
+        $this->followConfiguration();
+
         return $this->createPDOConnection($this->getDriverName());
     }
 
@@ -1129,7 +1148,7 @@ class Connection implements DatabaseInterface
     }
 
     /**
-     * The PDO handle this connection is CURRENTLY holding, or null.
+     * The PDO handle this connection is CURRENTLY holding, or would adopt, or null.
      *
      * Never acquires from the pool and never opens a connection: it reports state,
      * it does not create it.
@@ -1141,7 +1160,15 @@ class Connection implements DatabaseInterface
             return $this->pooledConnection?->getPDO();
         }
 
-        return isset($this->pdo) ? $this->pdo : null;
+        if (isset($this->pdo)) {
+            return $this->pdo;
+        }
+
+        // Before its first query this connection already stands for the handle it would adopt:
+        // a transaction another Connection opened there is one its queries would run in.
+        return !$this->settled && $this->sharesStaticHandle()
+            ? self::$instances[$this->connectionKey()] ?? null
+            : null;
     }
 
     /**

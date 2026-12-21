@@ -143,8 +143,9 @@ final class CoreProvider extends BaseServiceProvider
             /** @return \Glueful\Database\Connection|\Glueful\Database\PooledConnection */
             function () {
                 if (class_exists('\Glueful\Database\Connection')) {
-                    $config = (array) (function_exists('config') ? config($this->context, 'database', []) : []);
-                    return new \Glueful\Database\Connection($config, $this->context);
+                    // No settings given: it reads the `database` configuration itself, as late as
+                    // its first query, so what an installer wrote after the boot is used.
+                    return new \Glueful\Database\Connection([], $this->context);
                 }
                 throw new \RuntimeException('Database connection factory not configured');
             }
